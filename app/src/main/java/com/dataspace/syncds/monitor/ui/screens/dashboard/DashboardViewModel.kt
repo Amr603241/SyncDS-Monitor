@@ -22,6 +22,7 @@ import com.dataspace.syncds.monitor.ui.theme.MonitorThemeMode
 import com.dataspace.syncds.monitor.worker.MonitorWorkScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,7 @@ class DashboardViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+    private var refreshJob: Job? = null
 
     init {
         refresh()
@@ -76,7 +78,8 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             val active = repository.getActiveServer() ?: return@launch
             _uiState.update { it.copy(loading = true, error = null) }
             try {
@@ -125,47 +128,41 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    private inline fun runServerAction(
+        refreshAfter: Boolean = true,
+        crossinline block: suspend (ServerProfileEntity) -> Unit,
+    ) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            runCatching { block(srv) }
+                .onSuccess { if (refreshAfter) refresh() }
+                .onFailure { err ->
+                    _uiState.update { it.copy(actionError = err.localizedMessage ?: "Action failed") }
+                }
+        }
+    }
+
     fun fixAllHealth() {
         val srv = _uiState.value.snapshot?.server ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(fixingHealth = true) }
+            _uiState.update { it.copy(fixingHealth = true, actionError = null) }
             runCatching { repository.fixAllHealth(srv) }
+                .onFailure { err -> _uiState.update { it.copy(actionError = err.localizedMessage) } }
             _uiState.update { it.copy(fixingHealth = false) }
             refresh()
         }
     }
 
-    fun rescanFolder(folderId: String) {
-        val srv = _uiState.value.snapshot?.server ?: return
-        viewModelScope.launch {
-            runCatching { repository.rescanFolder(srv, folderId) }
-            refresh()
-        }
-    }
+    fun rescanFolder(folderId: String) = runServerAction { repository.rescanFolder(it, folderId) }
 
-    fun resolveConflict(folderId: String, conflictPath: String, strategy: String) {
-        val srv = _uiState.value.snapshot?.server ?: return
-        viewModelScope.launch {
-            runCatching { repository.resolveConflict(srv, folderId, conflictPath, strategy) }
-            refresh()
-        }
-    }
+    fun resolveConflict(folderId: String, conflictPath: String, strategy: String) =
+        runServerAction { repository.resolveConflict(it, folderId, conflictPath, strategy) }
 
-    fun toggleDevicePaused(deviceId: String, pause: Boolean) {
-        val srv = _uiState.value.snapshot?.server ?: return
-        viewModelScope.launch {
-            runCatching { repository.setDevicePaused(srv, deviceId, pause) }
-            refresh()
-        }
-    }
+    fun toggleDevicePaused(deviceId: String, pause: Boolean) =
+        runServerAction { repository.setDevicePaused(it, deviceId, pause) }
 
-    fun upgradeDeviceLink(deviceId: String) {
-        val srv = _uiState.value.snapshot?.server ?: return
-        viewModelScope.launch {
-            runCatching { repository.upgradeDeviceLink(srv, deviceId) }
-            refresh()
-        }
-    }
+    fun upgradeDeviceLink(deviceId: String) =
+        runServerAction { repository.upgradeDeviceLink(it, deviceId) }
 
     fun generateQuickPairPin() {
         val srv = _uiState.value.snapshot?.server ?: return
@@ -206,31 +203,22 @@ class DashboardViewModel @Inject constructor(
     fun setAlertToggles(offline: Boolean, conflicts: Boolean, health: Boolean) =
         preferences.setAlertToggles(offline, conflicts, health)
 
-    fun setTurboMode(mode: String) {
-        val srv = _uiState.value.snapshot?.server ?: return
-        viewModelScope.launch {
-            runCatching { repository.setTurboMode(srv, mode) }
-            refresh()
-        }
-    }
+    fun setTurboMode(mode: String) = runServerAction { repository.setTurboMode(it, mode) }
 
     fun runConnectionDoctor() {
         val srv = _uiState.value.snapshot?.server ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(fixingHealth = true) }
+            _uiState.update { it.copy(fixingHealth = true, actionError = null) }
             runCatching { repository.runConnectionDoctor(srv) }
+                .onFailure { err -> _uiState.update { it.copy(actionError = err.localizedMessage) } }
             _uiState.update { it.copy(fixingHealth = false) }
             refresh()
         }
     }
 
-    fun sendUrgentSyncPing(deviceId: String) {
-        val srv = _uiState.value.snapshot?.server ?: return
-        viewModelScope.launch {
-            runCatching {
-                repository.sendUrgentSyncPing(srv, deviceId, "Urgent sync requested from Sync DS Monitor")
-            }
-        }
+    fun sendUrgentSyncPing(deviceId: String) = runServerAction(refreshAfter = false) {
+        repository.sendUrgentSyncPing(it, deviceId, "Urgent sync requested from Sync DS Monitor")
+        _uiState.update { st -> st.copy(actionMessage = "تم إرسال نبضة المزامنة العاجلة") }
     }
 
     fun checkForUpdates() {

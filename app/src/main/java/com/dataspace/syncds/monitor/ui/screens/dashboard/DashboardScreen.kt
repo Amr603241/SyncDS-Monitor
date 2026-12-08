@@ -66,6 +66,21 @@ fun DashboardScreen(
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
+        if (!uiState.actionError.isNullOrBlank()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Text(
+                    text = uiState.actionError,
+                    modifier = Modifier.padding(12.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
         // Top Connection Status Banner (LAN / WAN / Offline)
         val isOffline = snap == null || !uiState.error.isNullOrBlank()
         val connTint = when {
