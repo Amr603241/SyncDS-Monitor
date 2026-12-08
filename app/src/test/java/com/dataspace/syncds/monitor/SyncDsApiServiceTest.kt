@@ -1,0 +1,142 @@
+package com.dataspace.syncds.monitor
+
+import com.dataspace.syncds.monitor.core.network.OkHttpClientFactory
+import com.dataspace.syncds.monitor.data.remote.SyncDsApiService
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+class SyncDsApiServiceTest {
+
+    private lateinit var server: MockWebServer
+    private lateinit var api: SyncDsApiService
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val client = OkHttpClientFactory().create(
+            apiKeyProvider = { "secret-syncds-key" },
+            pinnedFingerprintProvider = { null },
+        )
+        api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(SyncDsApiService::class.java)
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun `getFleetSummary sends X-API-Key and parses offline devices`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "lanCount": 1,
+                  "wanCount": 0,
+                  "relayCount": 1,
+                  "disconnectedCount": 1,
+                  "conflictCount": 2,
+                  "overallCompletionPct": 88.5,
+                  "devices": [
+                    { "deviceID": "AAA111", "name": "NAS-01", "connected": true, "linkClass": "lan", "completionPct": 100.0 },
+                    { "deviceID": "BBB222", "name": "Laptop-Work", "connected": false, "linkClass": "disconnected", "completionPct": 65.0 }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val fleet = api.getFleetSummary()
+        val recorded = server.takeRequest()
+        assertEquals("secret-syncds-key", recorded.getHeader("X-API-Key"))
+        assertEquals(1, fleet.disconnectedCount)
+        assertEquals(2, fleet.conflictCount)
+        assertEquals(2, fleet.devices.size)
+        assertTrue(fleet.devices[0].connected)
+        assertFalse(fleet.devices[1].connected)
+    }
+
+    @Test
+    fun `getHealthScore parses warnings and autoFixableCount`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "score": 68,
+                  "autoFixableCount": 2,
+                  "warnings": [
+                    { "id": "w1", "category": "connectivity", "severity": "warning", "title": "Relay active", "autoFixable": true }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val health = api.getHealthScore()
+        assertEquals(68, health.score)
+        assertEquals(2, health.autoFixableCount)
+        assertEquals("Relay active", health.warnings.first().title)
+    }
+
+    @Test
+    fun `normalizeBaseUrl adds http for LAN IPs and https for domains`() {
+        assertEquals(
+            "http://192.168.1.50:8384",
+            com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory.normalizeBaseUrl("192.168.1.50"),
+        )
+        assertEquals(
+            "http://10.0.0.5:8384",
+            com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory.normalizeBaseUrl("10.0.0.5:8384"),
+        )
+        assertEquals(
+            "https://sync.example.com",
+            com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory.normalizeBaseUrl("sync.example.com/"),
+        )
+    }
+
+    @Test
+    fun `app update version comparison detects newer semver releases`() {
+        val cls = com.dataspace.syncds.monitor.core.update.AppUpdateManager
+        assertEquals(true, cls.isNewerVersion("v1.1.0", "1.0.0"))
+        assertEquals(false, cls.isNewerVersion("v1.1.0", "1.1.0"))
+        assertEquals(false, cls.isNewerVersion("v1.0.9", "1.1.0"))
+    }
+
+    @Test
+    fun `postSendNote and postDiagnosticsAutoFix hit expected endpoints`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"ok":true}"""))
+
+        api.postSendNote(
+            com.dataspace.syncds.monitor.data.remote.SendNoteRequestDto(
+                deviceID = "DEV-123",
+                message = "Urgent sync ping",
+                urgent = true,
+            ),
+        )
+        val req1 = server.takeRequest()
+        assertEquals("/rest/syncds/notes/send", req1.path)
+
+        api.postDiagnosticsAutoFix()
+        val req2 = server.takeRequest()
+        assertEquals("/rest/syncds/diagnostics/auto-fix", req2.path)
+    }
+}

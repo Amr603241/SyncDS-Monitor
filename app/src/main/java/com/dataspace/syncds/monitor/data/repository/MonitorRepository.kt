@@ -1,0 +1,240 @@
+package com.dataspace.syncds.monitor.data.repository
+
+import com.dataspace.syncds.monitor.core.security.SecureServerVault
+import com.dataspace.syncds.monitor.data.local.ServerProfileDao
+import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
+import com.dataspace.syncds.monitor.data.remote.ActivityItemDto
+import com.dataspace.syncds.monitor.data.remote.AuditEntryDto
+import com.dataspace.syncds.monitor.data.remote.ConflictItemDto
+import com.dataspace.syncds.monitor.data.remote.ConflictResolveRequestDto
+import com.dataspace.syncds.monitor.data.remote.DbStatusDto
+import com.dataspace.syncds.monitor.data.remote.FleetDigestDto
+import com.dataspace.syncds.monitor.data.remote.FleetSummaryDto
+import com.dataspace.syncds.monitor.data.remote.HealthFixAllResultDto
+import com.dataspace.syncds.monitor.data.remote.HealthScoreDto
+import com.dataspace.syncds.monitor.data.remote.InviteParseRequestDto
+import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
+import com.dataspace.syncds.monitor.data.remote.PairPinResponseDto
+import com.dataspace.syncds.monitor.data.remote.SendNoteRequestDto
+import com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory
+import com.dataspace.syncds.monitor.data.remote.SystemConfigDto
+import com.dataspace.syncds.monitor.data.remote.SystemConnectionsDto
+import com.dataspace.syncds.monitor.data.remote.SystemStatusDto
+import com.dataspace.syncds.monitor.data.remote.TurboModeDto
+import com.dataspace.syncds.monitor.data.remote.UpgradeLinkRequestDto
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class ConnectionPathType { LAN, WAN, OFFLINE }
+
+data class DashboardSnapshot(
+    val server: ServerProfileEntity,
+    val activePathType: ConnectionPathType = ConnectionPathType.LAN,
+    val activeUrl: String = server.baseUrl,
+    val status: SystemStatusDto,
+    val fleet: FleetSummaryDto,
+    val health: HealthScoreDto,
+    val connections: SystemConnectionsDto,
+    val config: SystemConfigDto,
+    val digest: FleetDigestDto,
+    val turboMode: TurboModeDto,
+)
+
+@Singleton
+class MonitorRepository @Inject constructor(
+    private val serverDao: ServerProfileDao,
+    private val vault: SecureServerVault,
+    private val apiFactory: SyncDsApiFactory,
+) {
+    fun observeServers(): Flow<List<ServerProfileEntity>> = serverDao.observeAll()
+
+    suspend fun getActiveServer(): ServerProfileEntity? = serverDao.getActive()
+
+    suspend fun setActiveServer(serverId: String) = serverDao.setActive(serverId)
+
+    suspend fun testAndSaveServer(
+        name: String,
+        baseUrl: String,
+        apiKey: String,
+        fallbackUrl: String = "",
+        pinnedFingerprint: String? = null,
+    ): ServerProfileEntity {
+        val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
+        val cleanFallback = if (fallbackUrl.isBlank()) "" else SyncDsApiFactory.normalizeBaseUrl(fallbackUrl)
+        val api = apiFactory.create(
+            baseUrl = cleanUrl,
+            apiKeyOverride = apiKey,
+            pinnedFingerprintOverride = pinnedFingerprint,
+        )
+        val status = api.getSystemStatus()
+        val id = UUID.randomUUID().toString()
+        vault.saveApiKey(id, apiKey)
+        if (!pinnedFingerprint.isNullOrBlank()) {
+            vault.saveCertFingerprint(id, pinnedFingerprint)
+        }
+        val entity = ServerProfileEntity(
+            id = id,
+            name = name.ifBlank { status.myID.take(7) },
+            baseUrl = cleanUrl,
+            fallbackUrl = cleanFallback,
+            isActive = true,
+        )
+        serverDao.upsert(entity)
+        serverDao.setActive(id)
+        return entity
+    }
+
+    private suspend fun <T> withFailover(
+        server: ServerProfileEntity,
+        block: suspend (com.dataspace.syncds.monitor.data.remote.SyncDsApiService, String, ConnectionPathType) -> T,
+    ): T {
+        val primaryApi = apiFactory.create(baseUrl = server.baseUrl, serverId = server.id)
+        return try {
+            block(primaryApi, server.baseUrl, classifyPath(server.baseUrl))
+        } catch (primaryErr: Throwable) {
+            if (server.fallbackUrl.isNotBlank()) {
+                val fallbackApi = apiFactory.create(baseUrl = server.fallbackUrl, serverId = server.id)
+                block(fallbackApi, server.fallbackUrl, classifyPath(server.fallbackUrl))
+            } else {
+                throw primaryErr
+            }
+        }
+    }
+
+    private fun classifyPath(url: String): ConnectionPathType {
+        val lower = url.lowercase()
+        val isLan = lower.contains("192.168.") ||
+            lower.contains("10.") ||
+            lower.contains("172.") ||
+            lower.contains("127.0.0.1") ||
+            lower.contains("localhost") ||
+            lower.contains(".local")
+        return if (isLan) ConnectionPathType.LAN else ConnectionPathType.WAN
+    }
+
+    suspend fun fetchDashboardSnapshot(server: ServerProfileEntity): DashboardSnapshot = withFailover(server) { api, usedUrl, pathType ->
+        coroutineScope {
+            val statusD = async { api.getSystemStatus() }
+            val fleetD = async { api.getFleetSummary() }
+            val healthD = async { api.getHealthScore() }
+            val connD = async { api.getConnections() }
+            val cfgD = async { api.getConfig() }
+            val digestD = async { runCatching { api.getFleetDigest("daily") }.getOrDefault(FleetDigestDto()) }
+            val turboD = async { runCatching { api.getTurboMode() }.getOrDefault(TurboModeDto()) }
+
+            val fleet = fleetD.await()
+            val health = healthD.await()
+            serverDao.upsert(
+                server.copy(
+                    lastHealthScore = health.score,
+                    lastOfflineCount = fleet.disconnectedCount,
+                    lastConflictCount = fleet.conflictCount,
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            DashboardSnapshot(
+                server = server,
+                activePathType = pathType,
+                activeUrl = usedUrl,
+                status = statusD.await(),
+                fleet = fleet,
+                health = health,
+                connections = connD.await(),
+                config = cfgD.await(),
+                digest = digestD.await(),
+                turboMode = turboD.await(),
+            )
+        }
+    }
+
+    suspend fun fixAllHealth(server: ServerProfileEntity): HealthFixAllResultDto =
+        apiFactory.create(server.baseUrl, serverId = server.id).postHealthFixAll()
+
+    suspend fun setDevicePaused(server: ServerProfileEntity, deviceId: String, paused: Boolean) {
+        val api = apiFactory.create(server.baseUrl, serverId = server.id)
+        if (paused) api.postPauseDevice(deviceId) else api.postResumeDevice(deviceId)
+    }
+
+    suspend fun upgradeDeviceLink(server: ServerProfileEntity, deviceId: String) {
+        apiFactory.create(server.baseUrl, serverId = server.id)
+            .postUpgradeDeviceLink(UpgradeLinkRequestDto(deviceID = deviceId))
+    }
+
+    suspend fun generateQuickPairPin(server: ServerProfileEntity): PairPinResponseDto =
+        apiFactory.create(server.baseUrl, serverId = server.id).postGeneratePairPin()
+
+    suspend fun joinWithQuickPairPin(server: ServerProfileEntity, pin: String, hostHint: String = "") {
+        apiFactory.create(server.baseUrl, serverId = server.id)
+            .postPairJoin(PairJoinRequestDto(pin = pin.trim(), hostHint = hostHint.trim()))
+    }
+
+    suspend fun deleteServer(serverId: String) {
+        vault.removeServerSecrets(serverId)
+        serverDao.deleteById(serverId)
+        val remaining = serverDao.getAllOnce()
+        if (remaining.isNotEmpty() && remaining.none { it.isActive }) {
+            serverDao.setActive(remaining.first().id)
+        }
+    }
+
+    suspend fun fetchFolderStatuses(
+        server: ServerProfileEntity,
+        folderIds: List<String>,
+    ): Map<String, DbStatusDto> = coroutineScope {
+        val api = apiFactory.create(server.baseUrl, serverId = server.id)
+        folderIds.associateWith { fid ->
+            async { runCatching { api.getDbStatus(fid) }.getOrDefault(DbStatusDto()) }
+        }.mapValues { it.value.await() }
+    }
+
+    suspend fun rescanFolder(server: ServerProfileEntity, folderId: String) {
+        apiFactory.create(server.baseUrl, serverId = server.id).postDbScan(folderId)
+    }
+
+    suspend fun fetchConflicts(server: ServerProfileEntity): List<ConflictItemDto> =
+        apiFactory.create(server.baseUrl, serverId = server.id).getConflicts().conflicts
+
+    suspend fun resolveConflict(
+        server: ServerProfileEntity,
+        folderId: String,
+        conflictPath: String,
+        strategy: String,
+    ) {
+        apiFactory.create(server.baseUrl, serverId = server.id).postResolveConflict(
+            ConflictResolveRequestDto(
+                folderID = folderId,
+                conflictPath = conflictPath,
+                strategy = strategy,
+            ),
+        )
+    }
+
+    suspend fun fetchActivity(server: ServerProfileEntity): List<ActivityItemDto> =
+        apiFactory.create(server.baseUrl, serverId = server.id).getActivity(50).items
+
+    suspend fun fetchAudit(server: ServerProfileEntity): List<AuditEntryDto> =
+        withFailover(server) { api, _, _ -> api.getAudit(50).entries }
+
+    suspend fun setTurboMode(server: ServerProfileEntity, mode: String): TurboModeDto =
+        withFailover(server) { api, _, _ -> api.postTurboMode(mapOf("mode" to mode)) }
+
+    suspend fun runConnectionDoctor(server: ServerProfileEntity) {
+        withFailover(server) { api, _, _ ->
+            runCatching { api.postDiagnosticsAutoFix() }
+            runCatching { api.postHealthFixAll() }
+        }
+    }
+
+    suspend fun sendUrgentSyncPing(server: ServerProfileEntity, deviceId: String, message: String) {
+        withFailover(server) { api, _, _ ->
+            api.postSendNote(SendNoteRequestDto(deviceID = deviceId, message = message, urgent = true))
+        }
+    }
+
+    suspend fun parseSmartInviteOnServer(server: ServerProfileEntity, token: String) =
+        withFailover(server) { api, _, _ -> api.postParseInvite(InviteParseRequestDto(token)) }
+}
