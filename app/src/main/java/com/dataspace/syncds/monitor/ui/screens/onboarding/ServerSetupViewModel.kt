@@ -50,6 +50,10 @@ class ServerSetupViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ServerSetupUiState())
     val uiState: StateFlow<ServerSetupUiState> = _uiState.asStateFlow()
 
+    init {
+        scanLanServers()
+    }
+
     fun updateName(v: String) = _uiState.update { it.copy(name = v, error = null) }
     fun updateBaseUrl(v: String) = _uiState.update { it.copy(baseUrl = v, error = null) }
     fun updateFallbackUrl(v: String) = _uiState.update { it.copy(fallbackUrl = v, error = null) }
@@ -95,6 +99,9 @@ class ServerSetupViewModel @Inject constructor(
                         error = null,
                     )
                 }
+                if (url.isNotBlank() && key.isNotBlank()) {
+                    testAndSave()
+                }
             }
             return
         }
@@ -114,14 +121,100 @@ class ServerSetupViewModel @Inject constructor(
                         error = null,
                     )
                 }
+                if (url.isNotBlank() && key.isNotBlank()) {
+                    testAndSave()
+                }
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(error = "الرمز الممسوح ليس رابط اقتران Sync DS. استخدم رمز 6 أرقام أو أدخل رابط الخادم ومفتاح API.")
+        }
+    }
+
+    fun connectWithPin(pinnedFingerprint: String? = null) {
+        val current = _uiState.value
+        if (current.quickPin.length != 6) {
+            _uiState.update { it.copy(error = "يرجى إدخال رمز الاقتران المكون من 6 أرقام.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, error = null, pendingCert = null) }
+            try {
+                val discovered = current.discoveredLan.ifEmpty {
+                    runCatching { lanScanner.scanPort8384() }.getOrDefault(emptyList())
+                }
+                val candidates = linkedSetOf<String>()
+                if (current.baseUrl.isNotBlank() && (discovered.isEmpty() || current.baseUrl != "http://192.168.1.10:8384")) {
+                    candidates += current.baseUrl
+                }
+                discovered.forEach { candidates += it.url }
+                if (candidates.isEmpty() && current.baseUrl.isNotBlank()) {
+                    candidates += current.baseUrl
+                }
+
+                var lastErr: Throwable? = null
+                for (candidateUrl in candidates) {
+                    try {
+                        repository.pairWithPin(
+                            baseUrl = candidateUrl,
+                            pin = current.quickPin,
+                            name = current.name,
+                            fallbackUrl = current.fallbackUrl,
+                            pinnedFingerprint = pinnedFingerprint,
+                        )
+                        _uiState.update { it.copy(busy = false, baseUrl = candidateUrl, connected = true) }
+                        return@launch
+                    } catch (ex: UntrustedServerCertException) {
+                        throw ex
+                    } catch (ex: HttpException) {
+                        lastErr = ex
+                        if (ex.code() == 403 || ex.code() == 404) throw ex
+                    } catch (ex: Throwable) {
+                        lastErr = ex
+                    }
+                }
+                throw lastErr ?: IOException("No Sync DS server found on local network")
+            } catch (ex: UntrustedServerCertException) {
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        pendingCert = PendingTofuCert(
+                            fingerprint = ex.sha256Fingerprint,
+                            subject = ex.subject,
+                        ),
+                    )
+                }
+            } catch (ex: HttpException) {
+                val msg = when (ex.code()) {
+                    403 -> "رمز الاقتران غير صحيح أو منتهي الصلاحية. أنشئ رمزاً جديداً من نافذة الاقتران في Sync DS."
+                    404 -> "خادم Sync DS على الحاسوب لا يدعم الاقتران المباشر بالرمز بعد؛ استخدم مفتاح API أو حدّث Sync DS."
+                    else -> "خطأ من الخادم (${ex.code()}): ${ex.message()}"
+                }
+                _uiState.update { it.copy(busy = false, error = msg) }
+            } catch (ex: IOException) {
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        error = "تعذر العثور على خادم Sync DS على الشبكة المحلية (${ex.localizedMessage ?: "Network unreachable"}). تأكد أن الهاتف والحاسوب على نفس شبكة Wi-Fi وأن المنفذ 8384 مفتوح.",
+                    )
+                }
+            } catch (ex: Throwable) {
+                _uiState.update {
+                    it.copy(busy = false, error = ex.localizedMessage ?: "فشل الاقتران بالرمز")
+                }
             }
         }
     }
 
-    fun testAndSave(pinnedFingerprint: String? = null) {
+    fun testAndSave(pinnedFingerprint: String? = null, isPinTab: Boolean = false) {
         val current = _uiState.value
+        if (isPinTab || (current.quickPin.length == 6 && current.apiKey.isBlank())) {
+            connectWithPin(pinnedFingerprint)
+            return
+        }
         if (current.baseUrl.isBlank() || current.apiKey.isBlank()) {
-            _uiState.update { it.copy(error = "يرجى إدخال رابط الخادم ومفتاح API (Server URL & API Key required).") }
+            _uiState.update { it.copy(error = "يرجى إدخال رابط الخادم ومفتاح API (أو استخدم رمز 6 أرقام).") }
             return
         }
         viewModelScope.launch {

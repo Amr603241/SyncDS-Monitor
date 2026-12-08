@@ -216,37 +216,51 @@ fun ServerSetupScreen(
             }
         }
 
-        OutlinedTextField(
-            value = state.name,
-            onValueChange = viewModel::updateName,
-            label = { Text(stringResource(R.string.server_name_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (methodTab == 3) {
+            OutlinedTextField(
+                value = state.name,
+                onValueChange = viewModel::updateName,
+                label = { Text(stringResource(R.string.server_name_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            OutlinedTextField(
-                value = state.baseUrl,
-                onValueChange = viewModel::updateBaseUrl,
-                label = { Text(stringResource(R.string.server_url_label)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = state.fallbackUrl,
-                onValueChange = viewModel::updateFallbackUrl,
-                label = { Text(stringResource(R.string.fallback_url_label)) },
-                placeholder = { Text("https://sync.example.com") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = state.apiKey,
-                onValueChange = viewModel::updateApiKey,
-                label = { Text(stringResource(R.string.api_key_label)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        if (methodTab == 1 || methodTab == 3) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = state.baseUrl,
+                    onValueChange = viewModel::updateBaseUrl,
+                    label = { Text(stringResource(R.string.server_url_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (methodTab == 3) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = state.fallbackUrl,
+                    onValueChange = viewModel::updateFallbackUrl,
+                    label = { Text(stringResource(R.string.fallback_url_label)) },
+                    placeholder = { Text("https://sync.example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (methodTab == 0 || methodTab == 3) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = state.apiKey,
+                    onValueChange = viewModel::updateApiKey,
+                    label = { Text(stringResource(R.string.api_key_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         if (!state.error.isNullOrBlank()) {
@@ -265,7 +279,7 @@ fun ServerSetupScreen(
         }
 
         Button(
-            onClick = { viewModel.testAndSave() },
+            onClick = { viewModel.testAndSave(isPinTab = (methodTab == 1)) },
             enabled = !state.busy,
             modifier = Modifier
                 .fillMaxWidth()
@@ -304,7 +318,7 @@ fun ServerSetupScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.testAndSave(pinnedFingerprint = cert.fingerprint) }) {
+                Button(onClick = { viewModel.testAndSave(pinnedFingerprint = cert.fingerprint, isPinTab = (methodTab == 1)) }) {
                     Text(stringResource(R.string.trust_cert_action))
                 }
             },

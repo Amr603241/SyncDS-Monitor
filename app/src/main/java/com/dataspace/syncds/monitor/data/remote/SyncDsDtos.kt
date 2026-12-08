@@ -253,3 +253,15 @@ data class InviteParseResponseDto(
     val name: String = "",
     val addresses: List<String> = emptyList(),
 )
+
+@Serializable
+data class MonitorPairRequestDto(
+    val pin: String,
+)
+
+@Serializable
+data class MonitorPairResponseDto(
+    val apiKey: String = "",
+    val deviceName: String = "",
+    val deviceID: String = "",
+)

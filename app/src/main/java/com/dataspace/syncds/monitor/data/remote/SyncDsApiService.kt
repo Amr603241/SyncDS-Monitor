@@ -84,4 +84,7 @@ interface SyncDsApiService {
 
     @POST("rest/system/invite/parse")
     suspend fun postParseInvite(@Body req: InviteParseRequestDto): InviteParseResponseDto
+
+    @POST("rest/noauth/monitor/pair")
+    suspend fun postMonitorPair(@Body req: MonitorPairRequestDto): MonitorPairResponseDto
 }

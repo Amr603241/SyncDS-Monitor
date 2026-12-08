@@ -13,6 +13,7 @@ import com.dataspace.syncds.monitor.data.remote.FleetSummaryDto
 import com.dataspace.syncds.monitor.data.remote.HealthFixAllResultDto
 import com.dataspace.syncds.monitor.data.remote.HealthScoreDto
 import com.dataspace.syncds.monitor.data.remote.InviteParseRequestDto
+import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
 import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
 import com.dataspace.syncds.monitor.data.remote.PairPinResponseDto
 import com.dataspace.syncds.monitor.data.remote.SendNoteRequestDto
@@ -65,12 +66,26 @@ class MonitorRepository @Inject constructor(
     ): ServerProfileEntity {
         val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
         val cleanFallback = if (fallbackUrl.isBlank()) "" else SyncDsApiFactory.normalizeBaseUrl(fallbackUrl)
-        val api = apiFactory.create(
-            baseUrl = cleanUrl,
-            apiKeyOverride = apiKey,
-            pinnedFingerprintOverride = pinnedFingerprint,
-        )
-        val status = api.getSystemStatus()
+        val (resolvedUrl, status) = try {
+            val api = apiFactory.create(
+                baseUrl = cleanUrl,
+                apiKeyOverride = apiKey,
+                pinnedFingerprintOverride = pinnedFingerprint,
+            )
+            cleanUrl to api.getSystemStatus()
+        } catch (ex: java.io.IOException) {
+            if (cleanUrl.startsWith("http://")) {
+                val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
+                val httpsApi = apiFactory.create(
+                    baseUrl = httpsUrl,
+                    apiKeyOverride = apiKey,
+                    pinnedFingerprintOverride = pinnedFingerprint,
+                )
+                httpsUrl to httpsApi.getSystemStatus()
+            } else {
+                throw ex
+            }
+        }
         val id = UUID.randomUUID().toString()
         vault.saveApiKey(id, apiKey)
         if (!pinnedFingerprint.isNullOrBlank()) {
@@ -79,13 +94,50 @@ class MonitorRepository @Inject constructor(
         val entity = ServerProfileEntity(
             id = id,
             name = name.ifBlank { status.myID.take(7) },
-            baseUrl = cleanUrl,
+            baseUrl = resolvedUrl,
             fallbackUrl = cleanFallback,
             isActive = true,
         )
         serverDao.upsert(entity)
         serverDao.setActive(id)
         return entity
+    }
+
+    suspend fun pairWithPin(
+        baseUrl: String,
+        pin: String,
+        name: String = "",
+        fallbackUrl: String = "",
+        pinnedFingerprint: String? = null,
+    ): ServerProfileEntity {
+        val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
+        val (resolvedUrl, pairResp) = try {
+            val api = apiFactory.create(
+                baseUrl = cleanUrl,
+                apiKeyOverride = "",
+                pinnedFingerprintOverride = pinnedFingerprint,
+            )
+            cleanUrl to api.postMonitorPair(MonitorPairRequestDto(pin = pin))
+        } catch (ex: java.io.IOException) {
+            if (cleanUrl.startsWith("http://")) {
+                val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
+                val httpsApi = apiFactory.create(
+                    baseUrl = httpsUrl,
+                    apiKeyOverride = "",
+                    pinnedFingerprintOverride = pinnedFingerprint,
+                )
+                httpsUrl to httpsApi.postMonitorPair(MonitorPairRequestDto(pin = pin))
+            } else {
+                throw ex
+            }
+        }
+        return testAndSaveServer(
+            name = name.ifBlank { pairResp.deviceName },
+            baseUrl = resolvedUrl,
+            apiKey = pairResp.apiKey,
+            fallbackUrl = fallbackUrl,
+            pinnedFingerprint = pinnedFingerprint,
+        )
     }
 
     private suspend fun <T> withFailover(

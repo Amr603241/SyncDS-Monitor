@@ -35,7 +35,8 @@ class LanDiscoveryScanner @Inject constructor() {
                 batch.map { ip ->
                     async {
                         if (isPortOpen(ip, 8384, timeoutMs)) {
-                            DiscoveredLanServer(host = ip, url = "http://$ip:8384")
+                            val scheme = if (isHttpSyncDs(ip, 8384, timeoutMs + 200)) "http" else "https"
+                            DiscoveredLanServer(host = ip, url = "$scheme://$ip:8384")
                         } else {
                             null
                         }
@@ -72,5 +73,15 @@ class LanDiscoveryScanner @Inject constructor() {
             sock.connect(InetSocketAddress(ip, port), timeoutMs)
             true
         }
+    }.getOrDefault(false)
+
+    private fun isHttpSyncDs(ip: String, port: Int, timeoutMs: Int): Boolean = runCatching {
+        val conn = java.net.URL("http://$ip:$port/rest/noauth/lock").openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = timeoutMs
+        conn.readTimeout = timeoutMs
+        conn.requestMethod = "GET"
+        val code = conn.responseCode
+        conn.disconnect()
+        code in 200..499
     }.getOrDefault(false)
 }

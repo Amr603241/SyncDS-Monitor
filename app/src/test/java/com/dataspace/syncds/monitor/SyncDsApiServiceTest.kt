@@ -139,4 +139,18 @@ class SyncDsApiServiceTest {
         val req2 = server.takeRequest()
         assertEquals("/rest/syncds/diagnostics/auto-fix", req2.path)
     }
+
+    @Test
+    fun `postMonitorPair exchanges 6-digit PIN for API key`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """{"apiKey":"secret-key-123","deviceName":"MyPC","deviceID":"DEV-ABC"}""",
+            ),
+        )
+        val resp = api.postMonitorPair(com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto(pin = "138820"))
+        assertEquals("secret-key-123", resp.apiKey)
+        assertEquals("MyPC", resp.deviceName)
+        val req = server.takeRequest()
+        assertEquals("/rest/noauth/monitor/pair", req.path)
+    }
 }
