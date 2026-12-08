@@ -54,6 +54,8 @@ class MonitorRepository @Inject constructor(
     private val vault: SecureServerVault,
     private val apiFactory: SyncDsApiFactory,
 ) {
+    private val preferredUrlByServer = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun observeServers(): Flow<List<ServerProfileEntity>> = serverDao.observeAll()
 
     suspend fun getActiveServer(): ServerProfileEntity? = serverDao.getActive()
@@ -69,35 +71,59 @@ class MonitorRepository @Inject constructor(
     ): ServerProfileEntity {
         val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
         val cleanFallback = if (fallbackUrl.isBlank()) "" else SyncDsApiFactory.normalizeBaseUrl(fallbackUrl)
-        val (resolvedUrl, status) = try {
-            val api = apiFactory.create(
-                baseUrl = cleanUrl,
-                apiKeyOverride = apiKey,
-                pinnedFingerprintOverride = pinnedFingerprint,
-            )
-            cleanUrl to api.getSystemStatus()
-        } catch (ex: java.io.IOException) {
-            if (cleanUrl.startsWith("http://")) {
-                val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
-                val httpsApi = apiFactory.create(
-                    baseUrl = httpsUrl,
+        val lanTimeoutMs = if (cleanFallback.isNotBlank() && classifyPath(cleanUrl) == ConnectionPathType.LAN) 1500L else 5000L
+
+        var usedUrl = cleanUrl
+        val status = try {
+            try {
+                val api = apiFactory.create(
+                    baseUrl = cleanUrl,
                     apiKeyOverride = apiKey,
                     pinnedFingerprintOverride = pinnedFingerprint,
+                    connectTimeoutMs = lanTimeoutMs,
                 )
-                httpsUrl to httpsApi.getSystemStatus()
+                api.getSystemStatus()
+            } catch (ex: java.io.IOException) {
+                if (cleanUrl.startsWith("http://")) {
+                    val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
+                    val httpsApi = apiFactory.create(
+                        baseUrl = httpsUrl,
+                        apiKeyOverride = apiKey,
+                        pinnedFingerprintOverride = pinnedFingerprint,
+                        connectTimeoutMs = lanTimeoutMs,
+                    )
+                    usedUrl = httpsUrl
+                    httpsApi.getSystemStatus()
+                } else {
+                    throw ex
+                }
+            }
+        } catch (lanErr: java.io.IOException) {
+            if (cleanFallback.isNotBlank()) {
+                val wanApi = apiFactory.create(
+                    baseUrl = cleanFallback,
+                    apiKeyOverride = apiKey,
+                    pinnedFingerprintOverride = pinnedFingerprint,
+                    connectTimeoutMs = 5000L,
+                )
+                usedUrl = cleanFallback
+                wanApi.getSystemStatus()
             } else {
-                throw ex
+                throw lanErr
             }
         }
+
         val id = UUID.randomUUID().toString()
         vault.saveApiKey(id, apiKey)
         if (!pinnedFingerprint.isNullOrBlank()) {
             vault.saveCertFingerprint(id, pinnedFingerprint)
         }
+        val savedBaseUrl = if (usedUrl == cleanFallback) cleanUrl else usedUrl
+        preferredUrlByServer[id] = usedUrl
         val entity = ServerProfileEntity(
             id = id,
             name = name.ifBlank { status.myID.take(7) },
-            baseUrl = resolvedUrl,
+            baseUrl = savedBaseUrl,
             fallbackUrl = cleanFallback,
             isActive = true,
         )
@@ -156,20 +182,34 @@ class MonitorRepository @Inject constructor(
         server: ServerProfileEntity,
         block: suspend (com.dataspace.syncds.monitor.data.remote.SyncDsApiService, String, ConnectionPathType) -> T,
     ): T {
-        val fastLanMs = if (server.fallbackUrl.isNotBlank() && classifyPath(server.baseUrl) == ConnectionPathType.LAN) 1500L else 5000L
-        val primaryApi = apiFactory.create(
-            baseUrl = server.baseUrl,
+        val sticky = preferredUrlByServer[server.id]
+        val hasFallback = server.fallbackUrl.isNotBlank()
+        val firstUrl = if (hasFallback && sticky == server.fallbackUrl) server.fallbackUrl else server.baseUrl
+        val secondUrl = if (firstUrl == server.baseUrl) server.fallbackUrl else server.baseUrl
+        val firstTimeoutMs = if (hasFallback && classifyPath(firstUrl) == ConnectionPathType.LAN) 1500L else 5000L
+
+        val firstApi = apiFactory.create(
+            baseUrl = firstUrl,
             serverId = server.id,
-            connectTimeoutMs = fastLanMs,
+            connectTimeoutMs = firstTimeoutMs,
         )
         return try {
-            block(primaryApi, server.baseUrl, classifyPath(server.baseUrl))
-        } catch (primaryErr: Throwable) {
-            if (server.fallbackUrl.isNotBlank()) {
-                val fallbackApi = apiFactory.create(baseUrl = server.fallbackUrl, serverId = server.id)
-                block(fallbackApi, server.fallbackUrl, classifyPath(server.fallbackUrl))
+            val res = block(firstApi, firstUrl, classifyPath(firstUrl))
+            preferredUrlByServer[server.id] = firstUrl
+            res
+        } catch (firstErr: Throwable) {
+            if (secondUrl.isNotBlank() && secondUrl != firstUrl) {
+                val secondTimeoutMs = if (classifyPath(secondUrl) == ConnectionPathType.LAN) 1500L else 5000L
+                val secondApi = apiFactory.create(
+                    baseUrl = secondUrl,
+                    serverId = server.id,
+                    connectTimeoutMs = secondTimeoutMs,
+                )
+                val res = block(secondApi, secondUrl, classifyPath(secondUrl))
+                preferredUrlByServer[server.id] = secondUrl
+                res
             } else {
-                throw primaryErr
+                throw firstErr
             }
         }
     }

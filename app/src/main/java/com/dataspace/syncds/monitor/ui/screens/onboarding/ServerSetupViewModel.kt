@@ -70,6 +70,7 @@ class ServerSetupViewModel @Inject constructor(
     fun updateApiKey(v: String) = _uiState.update { it.copy(apiKey = v, error = null) }
     fun updateQuickPin(v: String) = _uiState.update { it.copy(quickPin = v.filter { ch -> ch.isDigit() }.take(6), error = null) }
     fun dismissCertDialog() = _uiState.update { it.copy(pendingCert = null) }
+    fun showError(msg: String) = _uiState.update { it.copy(error = msg) }
 
     fun scanLanServers() {
         if (_uiState.value.scanningLan) return

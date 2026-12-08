@@ -179,18 +179,6 @@ fun ServerSetupScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OutlinedButton(
-                            onClick = {
-                                val clip = clipboard.getText()?.text
-                                if (!clip.isNullOrBlank()) {
-                                    viewModel.applyQrPayload(clip)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                        ) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = null)
-                            Text(text = " " + stringResource(R.string.paste_invite), maxLines = 1)
-                        }
                     }
 
                     2 -> {
@@ -212,6 +200,8 @@ fun ServerSetupScreen(
                                     val clip = clipboard.getText()?.text
                                     if (!clip.isNullOrBlank()) {
                                         viewModel.applyQrPayload(clip)
+                                    } else {
+                                        viewModel.showError("الحافظة فارغة؛ انسخ رابط STINV1 من Sync DS أولاً.")
                                     }
                                 },
                                 modifier = Modifier
@@ -297,17 +287,19 @@ fun ServerSetupScreen(
             }
         }
 
-        Button(
-            onClick = { viewModel.testAndSave(isPinTab = (methodTab == 1)) },
-            enabled = !state.busy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            if (state.busy) {
-                CircularProgressIndicator(strokeWidth = 2.dp)
-            } else {
-                Text(text = stringResource(R.string.test_and_save), maxLines = 1)
+        if (methodTab != 2 || (state.baseUrl.isNotBlank() && state.apiKey.isNotBlank())) {
+            Button(
+                onClick = { viewModel.testAndSave(isPinTab = (methodTab == 1)) },
+                enabled = !state.busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                if (state.busy) {
+                    CircularProgressIndicator(strokeWidth = 2.dp)
+                } else {
+                    Text(text = stringResource(R.string.test_and_save), maxLines = 1)
+                }
             }
         }
     }
