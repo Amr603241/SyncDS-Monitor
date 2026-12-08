@@ -1,6 +1,7 @@
 package com.dataspace.syncds.monitor.worker
 
 import android.content.Context
+import androidx.glance.appwidget.updateAll
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -8,9 +9,12 @@ import com.dataspace.syncds.monitor.core.datastore.MonitorPreferences
 import com.dataspace.syncds.monitor.data.local.AlertHistoryDao
 import com.dataspace.syncds.monitor.data.local.AlertHistoryEntity
 import com.dataspace.syncds.monitor.data.local.ServerProfileDao
-import com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory
+import com.dataspace.syncds.monitor.data.repository.MonitorRepository
 import com.dataspace.syncds.monitor.domain.usecase.DetectedFleetAlert
 import com.dataspace.syncds.monitor.domain.usecase.EvaluateFleetAlertsUseCase
+import com.dataspace.syncds.monitor.ui.widget.SyncDsGlanceWidget
+import com.dataspace.syncds.monitor.ui.widget.WidgetCache
+import com.dataspace.syncds.monitor.ui.widget.WidgetSnapshot
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 
@@ -20,7 +24,7 @@ class FleetMonitorWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val serverDao: ServerProfileDao,
     private val alertDao: AlertHistoryDao,
-    private val apiFactory: SyncDsApiFactory,
+    private val repository: MonitorRepository,
     private val preferences: MonitorPreferences,
     private val evaluateAlerts: EvaluateFleetAlertsUseCase,
     private val notificationHelper: NotificationHelper,
@@ -33,9 +37,9 @@ class FleetMonitorWorker @AssistedInject constructor(
         val settings = preferences.settings.value
         for (srv in servers) {
             runCatching {
-                val api = apiFactory.create(srv.baseUrl, serverId = srv.id)
-                val fleet = api.getFleetSummary()
-                val health = api.getHealthScore()
+                val snap = repository.fetchDashboardSnapshot(srv)
+                val fleet = snap.fleet
+                val health = snap.health
 
                 val detected = evaluateAlerts(
                     previousOfflineCount = srv.lastOfflineCount,
@@ -57,6 +61,7 @@ class FleetMonitorWorker @AssistedInject constructor(
                         ),
                     )
                     notificationHelper.showAlert(
+                        serverId = srv.id,
                         alertType = alert.alertType,
                         serverName = srv.name,
                         title = alert.title,
@@ -64,14 +69,22 @@ class FleetMonitorWorker @AssistedInject constructor(
                     )
                 }
 
-                serverDao.upsert(
-                    srv.copy(
-                        lastHealthScore = health.score,
-                        lastOfflineCount = fleet.disconnectedCount,
-                        lastConflictCount = fleet.conflictCount,
-                        lastSyncedAtMs = now,
-                    ),
-                )
+                if (srv.isActive) {
+                    WidgetCache.save(
+                        applicationContext,
+                        WidgetSnapshot(
+                            serverName = srv.name,
+                            healthScore = health.score,
+                            onlineCount = fleet.lanCount + fleet.wanCount + fleet.relayCount,
+                            totalCount = fleet.devices.size,
+                            inBps = snap.connections.total.inbps,
+                            outBps = snap.connections.total.outbps,
+                            pathType = snap.activePathType.name,
+                            turboMode = snap.turboMode.mode,
+                        ),
+                    )
+                    runCatching { SyncDsGlanceWidget().updateAll(applicationContext) }
+                }
             }
         }
         return Result.success()

@@ -44,7 +44,13 @@ class NotificationHelper @Inject constructor(
         }
     }
 
-    fun showAlert(alertType: String, serverName: String, title: String, message: String) {
+    fun showAlert(
+        serverId: String,
+        alertType: String,
+        serverName: String,
+        title: String,
+        message: String,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -58,30 +64,74 @@ class NotificationHelper @Inject constructor(
             "NEW_CONFLICT" -> CHANNEL_CONFLICTS
             else -> CHANNEL_HEALTH
         }
+        val targetRoute = when (alertType) {
+            "OFFLINE_DEVICE" -> "devices"
+            else -> "issues"
+        }
+        val notifId = (serverId + ":" + alertType).hashCode()
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ROUTE, targetRoute)
         }
         val pi = PendingIntent.getActivity(
             context,
-            alertType.hashCode(),
+            notifId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notif = NotificationCompat.Builder(context, channelId)
+
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("$serverName: $title")
             .setContentText(message)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build()
 
-        NotificationManagerCompat.from(context)
-            .notify((serverName + alertType).hashCode(), notif)
+        when (alertType) {
+            "HEALTH_DROP" -> {
+                builder.addAction(
+                    android.R.drawable.ic_menu_manage,
+                    "إصلاح الكل",
+                    actionPendingIntent(NotificationActionReceiver.ACTION_FIX_ALL, serverId, notifId),
+                )
+            }
+            "OFFLINE_DEVICE" -> {
+                builder.addAction(
+                    android.R.drawable.ic_popup_sync,
+                    "مزامنة عاجلة",
+                    actionPendingIntent(NotificationActionReceiver.ACTION_URGENT_PING, serverId, notifId),
+                )
+            }
+            "NEW_CONFLICT" -> {
+                builder.addAction(
+                    android.R.drawable.ic_menu_view,
+                    "تأكيد القراءة",
+                    actionPendingIntent(NotificationActionReceiver.ACTION_ACK_ALERTS, serverId, notifId),
+                )
+            }
+        }
+
+        NotificationManagerCompat.from(context).notify(notifId, builder.build())
+    }
+
+    private fun actionPendingIntent(action: String, serverId: String, notifId: Int): PendingIntent {
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(NotificationActionReceiver.EXTRA_SERVER_ID, serverId)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, notifId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            (action + ":" + notifId).hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     companion object {
         const val CHANNEL_OFFLINE = "offline_devices"
         const val CHANNEL_CONFLICTS = "conflicts"
         const val CHANNEL_HEALTH = "health_alerts"
+        const val EXTRA_ROUTE = "extra_route"
     }
 }

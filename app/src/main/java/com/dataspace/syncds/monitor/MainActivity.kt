@@ -1,10 +1,15 @@
 package com.dataspace.syncds.monitor
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -45,15 +50,26 @@ import com.dataspace.syncds.monitor.ui.screens.issues.IssuesScreen
 import com.dataspace.syncds.monitor.ui.screens.onboarding.ServerSetupScreen
 import com.dataspace.syncds.monitor.ui.screens.settings.SettingsScreen
 import com.dataspace.syncds.monitor.ui.theme.SyncDsMonitorTheme
+import com.dataspace.syncds.monitor.worker.NotificationHelper
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    private val requestNotifPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        val initialExtraRoute = intent?.getStringExtra(NotificationHelper.EXTRA_ROUTE)
         setContent {
             val dashboardVm: DashboardViewModel = hiltViewModel()
             val servers by dashboardVm.servers.collectAsState()
@@ -81,7 +97,11 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = backStackEntry?.destination?.route
-                    val startRoute = if (servers.isEmpty()) "setup" else "dashboard"
+                    val startRoute = when {
+                        servers.isEmpty() -> "setup"
+                        !initialExtraRoute.isNullOrBlank() -> initialExtraRoute
+                        else -> "dashboard"
+                    }
 
                     androidx.compose.runtime.LaunchedEffect(servers) {
                         if (servers.isNotEmpty() && currentRoute == "setup") {
