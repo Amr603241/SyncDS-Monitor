@@ -173,7 +173,9 @@ class MonitorRepository @Inject constructor(
             }
         }
         val targetUrl = pairResp.lanUrl.ifBlank { resolvedUrl }
-        val targetFallback = pairResp.wanUrl.ifBlank { fallbackUrl }
+        val targetFallback = pairResp.wanUrl
+            .ifBlank { fallbackUrl }
+            .ifBlank { if (resolvedUrl != targetUrl) resolvedUrl else "" }
         val targetCert = pairResp.tlsCertSha256.ifBlank { capturedCertFp.orEmpty() }.ifBlank { null }
         return testAndSaveServer(
             name = name.ifBlank { pairResp.deviceName },

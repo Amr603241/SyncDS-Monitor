@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -29,11 +31,8 @@ class LanDiscoveryScanner @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
 
-    suspend fun scanPort8384(timeoutMs: Int = 400): List<DiscoveredLanServer> = withContext(Dispatchers.IO) {
+    suspend fun scanPort8384(timeoutMs: Int = 350): List<DiscoveredLanServer> = withContext(Dispatchers.IO) {
         val discovered = Collections.synchronizedSet(linkedSetOf<DiscoveredLanServer>())
-        val nsdJob = coroutineScope {
-            async { discoverViaMdns(discovered) }
-        }
         val prefixes = localSubnetPrefixes()
         val candidates = linkedSetOf("127.0.0.1", "10.0.2.2")
         for (prefix in prefixes) {
@@ -42,19 +41,21 @@ class LanDiscoveryScanner @Inject constructor(
             }
         }
 
+        val gate = Semaphore(64)
         coroutineScope {
-            candidates.chunked(48).flatMap { batch ->
-                batch.map { ip ->
-                    async {
+            val nsdJob = async { discoverViaMdns(discovered) }
+            candidates.map { ip ->
+                async {
+                    gate.withPermit {
                         if (isPortOpen(ip, 8384, timeoutMs)) {
                             val scheme = if (isHttpSyncDs(ip, 8384, timeoutMs + 150)) "http" else "https"
                             discovered += DiscoveredLanServer(host = ip, url = "$scheme://$ip:8384")
                         }
                     }
-                }.awaitAll()
-            }
+                }
+            }.awaitAll()
+            runCatching { nsdJob.await() }
         }
-        runCatching { nsdJob.await() }
         discovered.toList()
     }
 
@@ -86,12 +87,12 @@ class LanDiscoveryScanner @Inject constructor(
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             }
             nsd.discoverServices("_http._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
-            delay(1100)
+            delay(850)
             runCatching { nsd.stopServiceDiscovery(listener) }
         }
     }
 
-    private fun localSubnetPrefixes(): List<String> {
+    fun localSubnetPrefixes(): List<String> {
         val out = linkedSetOf<String>()
         runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching

@@ -37,7 +37,7 @@ data class PendingTofuCert(
 
 data class ServerSetupUiState(
     val name: String = "",
-    val baseUrl: String = "http://192.168.1.10:8384",
+    val baseUrl: String = "",
     val fallbackUrl: String = "",
     val apiKey: String = "",
     val quickPin: String = "",
@@ -193,12 +193,16 @@ class ServerSetupViewModel @Inject constructor(
                     runCatching { lanScanner.scanPort8384() }.getOrDefault(emptyList())
                 }
                 val candidates = linkedSetOf<String>()
-                if (current.baseUrl.isNotBlank() && (discovered.isEmpty() || current.baseUrl != "http://192.168.1.10:8384")) {
+                if (current.baseUrl.isNotBlank()) {
                     candidates += current.baseUrl
                 }
                 discovered.forEach { candidates += it.url }
-                if (candidates.isEmpty() && current.baseUrl.isNotBlank()) {
-                    candidates += current.baseUrl
+                if (current.fallbackUrl.isNotBlank()) {
+                    candidates += current.fallbackUrl
+                }
+                if (candidates.isEmpty()) {
+                    val subnet = lanScanner.localSubnetPrefixes().firstOrNull()?.let { "$it.x" } ?: "Wi-Fi"
+                    throw IOException("لم يُعثر على خادم Sync DS في الشبكة ($subnet) على المنفذ 8384. افتح نافذة الاقتران على الحاسوب أو أدخل الرابط يدوياً.")
                 }
 
                 var lastErr: Throwable? = null
