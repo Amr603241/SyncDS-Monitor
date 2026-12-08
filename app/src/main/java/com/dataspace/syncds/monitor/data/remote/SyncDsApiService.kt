@@ -1,9 +1,13 @@
 package com.dataspace.syncds.monitor.data.remote
 
+import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 interface SyncDsApiService {
 
@@ -87,4 +91,36 @@ interface SyncDsApiService {
 
     @POST("rest/noauth/monitor/pair")
     suspend fun postMonitorPair(@Body req: MonitorPairRequestDto): MonitorPairResponseDto
+
+    @GET("rest/db/browse")
+    suspend fun getDbBrowse(
+        @Query("folder") folderId: String,
+        @Query("prefix") prefix: String = "",
+        @Query("levels") levels: Int = 1,
+    ): List<BrowseEntryDto>
+
+    @Streaming
+    @GET("rest/syncds/fs/download")
+    suspend fun downloadFile(
+        @Query("folder") folderId: String,
+        @Query("path") path: String,
+    ): ResponseBody
+
+    @POST("rest/syncds/share/link")
+    suspend fun postCreateShareLink(@Body req: ShareLinkRequestDto): ShareLinkResponseDto
+
+    @POST("rest/config/folders")
+    suspend fun postAddFolder(@Body req: CreateFolderRequestDto)
+
+    @PATCH("rest/config/folders/{id}")
+    suspend fun patchFolderPaused(
+        @Path("id") folderId: String,
+        @Body body: Map<String, Boolean>,
+    )
+
+    @POST("rest/system/restart")
+    suspend fun postSystemRestart()
+
+    @POST("rest/system/shutdown")
+    suspend fun postSystemShutdown()
 }

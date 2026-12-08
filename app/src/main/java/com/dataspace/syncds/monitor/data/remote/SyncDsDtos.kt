@@ -268,3 +268,35 @@ data class MonitorPairResponseDto(
     val deviceName: String = "",
     val deviceID: String = "",
 )
+
+@Serializable
+data class BrowseEntryDto(
+    val name: String = "",
+    val type: String = "file",
+    val size: Long = 0L,
+    val modTime: String = "",
+)
+
+@Serializable
+data class ShareLinkRequestDto(
+    val folder: String,
+    val path: String,
+    val ttlMinutes: Int = 60,
+    val password: String = "",
+)
+
+@Serializable
+data class ShareLinkResponseDto(
+    val token: String = "",
+    val urlPath: String = "",
+    val expiresAt: String = "",
+    val passwordProtected: Boolean = false,
+)
+
+@Serializable
+data class CreateFolderRequestDto(
+    val id: String,
+    val label: String,
+    val path: String,
+    val type: String = "sendreceive",
+)

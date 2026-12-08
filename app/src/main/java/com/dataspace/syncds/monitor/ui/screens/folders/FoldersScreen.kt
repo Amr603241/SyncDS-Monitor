@@ -14,7 +14,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -52,6 +55,8 @@ enum class FolderFilter { ALL, SYNCING, OUT_OF_SYNC, PAUSED, VAULT }
 fun FoldersScreen(
     uiState: DashboardUiState,
     onRescanFolder: (String) -> Unit,
+    onTogglePauseFolder: (String, Boolean) -> Unit,
+    onBrowseFolder: (String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(FolderFilter.ALL) }
@@ -135,6 +140,8 @@ fun FoldersScreen(
                     folder = folder,
                     status = statuses[folder.id],
                     onRescan = { onRescanFolder(folder.id) },
+                    onTogglePause = { onTogglePauseFolder(folder.id, !folder.paused) },
+                    onBrowse = { onBrowseFolder(folder.id) },
                 )
             }
         }
@@ -146,6 +153,8 @@ private fun FolderCard(
     folder: FolderConfigDto,
     status: DbStatusDto?,
     onRescan: () -> Unit,
+    onTogglePause: () -> Unit,
+    onBrowse: () -> Unit,
 ) {
     val globalBytes = status?.globalBytes ?: 0L
     val needBytes = status?.needBytes ?: 0L
@@ -223,13 +232,31 @@ private fun FolderCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onBrowse,
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null)
+                    Text(text = " " + stringResource(R.string.browse_files), maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onTogglePause,
+                    modifier = Modifier.heightIn(min = 44.dp),
+                ) {
+                    Icon(if (folder.paused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = null)
+                }
                 OutlinedButton(
                     onClick = onRescan,
                     enabled = !folder.paused,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 44.dp),
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null)
-                    Text(text = " " + stringResource(R.string.rescan), maxLines = 1)
                 }
             }
         }

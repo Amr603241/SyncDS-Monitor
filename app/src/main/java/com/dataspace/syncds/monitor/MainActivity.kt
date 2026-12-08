@@ -35,9 +35,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.dataspace.syncds.monitor.ui.screens.commands.CommandCenterScreen
 import com.dataspace.syncds.monitor.ui.screens.dashboard.DashboardScreen
 import com.dataspace.syncds.monitor.ui.screens.dashboard.DashboardViewModel
 import com.dataspace.syncds.monitor.ui.screens.devices.DevicesScreen
+import com.dataspace.syncds.monitor.ui.screens.folders.FileBrowserScreen
 import com.dataspace.syncds.monitor.ui.screens.folders.FoldersScreen
 import com.dataspace.syncds.monitor.ui.screens.issues.IssuesScreen
 import com.dataspace.syncds.monitor.ui.screens.onboarding.ServerSetupScreen
@@ -156,6 +158,7 @@ class MainActivity : ComponentActivity() {
                                         onRunDoctor = dashboardVm::runConnectionDoctor,
                                         onSetTurboMode = dashboardVm::setTurboMode,
                                         onDownloadUpdate = dashboardVm::downloadAndInstallUpdate,
+                                        onOpenCommandCenter = { navController.navigate("commands") },
                                     )
                                 }
                                 composable("devices") {
@@ -172,6 +175,32 @@ class MainActivity : ComponentActivity() {
                                     FoldersScreen(
                                         uiState = uiState,
                                         onRescanFolder = dashboardVm::rescanFolder,
+                                        onTogglePauseFolder = dashboardVm::toggleFolderPaused,
+                                        onBrowseFolder = { fid ->
+                                            navController.navigate("browse/${android.net.Uri.encode(fid)}")
+                                        },
+                                    )
+                                }
+                                composable("browse/{folderId}") { backStackEntry ->
+                                    val fid = android.net.Uri.decode(backStackEntry.arguments?.getString("folderId").orEmpty())
+                                    FileBrowserScreen(
+                                        folderId = fid,
+                                        uiState = uiState,
+                                        onBrowse = dashboardVm::browseFolder,
+                                        onDownloadFile = dashboardVm::downloadAndOpenFile,
+                                        onCreateShareLink = dashboardVm::createShareLink,
+                                        onClearShareLink = dashboardVm::clearShareLink,
+                                        onBack = { navController.popBackStack() },
+                                    )
+                                }
+                                composable("commands") {
+                                    CommandCenterScreen(
+                                        uiState = uiState,
+                                        onAddFolder = dashboardVm::addRemoteFolder,
+                                        onJoinPin = dashboardVm::joinWithQuickPairPin,
+                                        onSetCustomBandwidth = dashboardVm::setCustomBandwidth,
+                                        onRestartServer = dashboardVm::restartServer,
+                                        onClearFeedback = dashboardVm::clearActionFeedback,
                                     )
                                 }
                                 composable("issues") {

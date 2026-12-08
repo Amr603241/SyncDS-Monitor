@@ -82,4 +82,23 @@
     <string name="paste_invite">Paste STINV1 Invite</string>
     <string name="up_to_date">You are on the latest version.</string>
     <string name="grant_install_permission">Allow &amp; Install</string>
+    <string name="browse_files">Browse Files</string>
+    <string name="download_file">Download</string>
+    <string name="share_link">Temporary Share Link</string>
+    <string name="share_password_optional">Password (Optional)</string>
+    <string name="generate_share_link">Create Link</string>
+    <string name="share_link_ready">Share Link Ready</string>
+    <string name="copy_link">Copy Link</string>
+    <string name="command_center_title">Remote Command Center</string>
+    <string name="add_remote_folder">Add Remote Folder</string>
+    <string name="folder_label_hint">Folder Label</string>
+    <string name="speed_limits_title">Custom Speed Limits</string>
+    <string name="apply_limits">Apply Limits</string>
+    <string name="restart_syncds_service">Restart Sync DS Service</string>
+    <string name="restart_confirm_msg">Are you sure you want to restart the remote Sync DS service?</string>
+    <string name="confirm">Confirm</string>
+    <string name="join_with_pin">Pair Device via 6-Digit PIN</string>
+    <string name="optional_host_hint">Host / LAN IP (Optional)</string>
+    <string name="connect_device_btn">Connect Device</string>
+    <string name="search_hint">Search files…</string>
 </resources>

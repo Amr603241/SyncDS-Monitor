@@ -166,4 +166,29 @@ class SyncDsApiServiceTest {
         val picked = com.dataspace.syncds.monitor.core.update.AppUpdateManager.selectApkAsset(assets)
         assertEquals("Sync-DS-Monitor-v1.1.1.apk", picked?.name)
     }
+
+    @Test
+    fun `browse, share link, pause folder, and restart endpoints work`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""[{"name":"docs","type":"directory","size":0}]"""))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"token":"abc","urlPath":"/rest/noauth/share/abc","passwordProtected":true}"""))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{}"""))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{}"""))
+
+        val entries = api.getDbBrowse("default", "", 1)
+        assertEquals(1, entries.size)
+        assertEquals("directory", entries.first().type)
+        assertEquals("/rest/db/browse?folder=default&prefix=&levels=1", server.takeRequest().path)
+
+        val share = api.postCreateShareLink(
+            com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto("default", "a.txt", 30, "pw"),
+        )
+        assertEquals(true, share.passwordProtected)
+        assertEquals("/rest/syncds/share/link", server.takeRequest().path)
+
+        api.patchFolderPaused("default", mapOf("paused" to true))
+        assertEquals("/rest/config/folders/default", server.takeRequest().path)
+
+        api.postSystemRestart()
+        assertEquals("/rest/system/restart", server.takeRequest().path)
+    }
 }

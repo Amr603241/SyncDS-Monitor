@@ -51,6 +51,7 @@ fun DashboardScreen(
     onRunDoctor: () -> Unit,
     onSetTurboMode: (String) -> Unit,
     onDownloadUpdate: () -> Unit,
+    onOpenCommandCenter: () -> Unit,
 ) {
     val snap = uiState.snapshot
 
@@ -352,6 +353,14 @@ fun DashboardScreen(
                         )
                     }
                 }
+            }
+
+            // Open Remote Command Center
+            OutlinedButton(
+                onClick = onOpenCommandCenter,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(text = stringResource(R.string.command_center_title), maxLines = 1)
             }
         }
     }

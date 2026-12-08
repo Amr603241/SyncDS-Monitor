@@ -1,7 +1,11 @@
 package com.dataspace.syncds.monitor.ui.screens.dashboard
 
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dataspace.syncds.monitor.BuildConfig
 import com.dataspace.syncds.monitor.core.datastore.MonitorPreferences
 import com.dataspace.syncds.monitor.core.datastore.MonitorSettings
 import com.dataspace.syncds.monitor.core.update.AppUpdateManager
@@ -9,6 +13,7 @@ import com.dataspace.syncds.monitor.core.update.AppUpdateState
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
 import com.dataspace.syncds.monitor.data.remote.ActivityItemDto
 import com.dataspace.syncds.monitor.data.remote.AuditEntryDto
+import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.remote.ConflictItemDto
 import com.dataspace.syncds.monitor.data.remote.DbStatusDto
 import com.dataspace.syncds.monitor.data.repository.DashboardSnapshot
@@ -16,6 +21,7 @@ import com.dataspace.syncds.monitor.data.repository.MonitorRepository
 import com.dataspace.syncds.monitor.ui.theme.MonitorThemeMode
 import com.dataspace.syncds.monitor.worker.MonitorWorkScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,10 +44,17 @@ data class DashboardUiState(
     val fixingHealth: Boolean = false,
     val pairPin: String? = null,
     val pairMessage: String? = null,
+    val actionMessage: String? = null,
+    val actionError: String? = null,
+    val browseEntries: List<BrowseEntryDto> = emptyList(),
+    val browsePrefix: String = "",
+    val browseBusy: Boolean = false,
+    val generatedShareUrl: String? = null,
 )
 
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val repository: MonitorRepository,
     private val preferences: MonitorPreferences,
     private val workScheduler: MonitorWorkScheduler,
@@ -222,6 +235,92 @@ class DashboardViewModel @Inject constructor(
     fun downloadAndInstallUpdate() {
         viewModelScope.launch {
             runCatching { updateManager.downloadAndInstall() }
+        }
+    }
+
+    fun clearActionFeedback() = _uiState.update { it.copy(actionMessage = null, actionError = null) }
+
+    fun clearShareLink() = _uiState.update { it.copy(generatedShareUrl = null) }
+
+    fun browseFolder(folderId: String, prefix: String) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true, browsePrefix = prefix, actionError = null) }
+            runCatching { repository.browseFolder(srv, folderId, prefix) }
+                .onSuccess { entries -> _uiState.update { it.copy(browseBusy = false, browseEntries = entries) } }
+                .onFailure { err -> _uiState.update { it.copy(browseBusy = false, actionError = err.localizedMessage) } }
+        }
+    }
+
+    fun downloadAndOpenFile(folderId: String, relPath: String, fileName: String) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true, actionError = null) }
+            runCatching {
+                val file = repository.downloadFileToCache(srv, folderId, relPath, fileName, appContext.cacheDir)
+                val uri = FileProvider.getUriForFile(appContext, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "*/*")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(Intent.createChooser(intent, fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onSuccess {
+                _uiState.update { it.copy(browseBusy = false, actionMessage = "تم تنزيل $fileName") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(browseBusy = false, actionError = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun createShareLink(folderId: String, relPath: String, ttlMinutes: Int, password: String) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true, actionError = null) }
+            runCatching { repository.createShareLink(srv, folderId, relPath, ttlMinutes, password) }
+                .onSuccess { url -> _uiState.update { it.copy(browseBusy = false, generatedShareUrl = url) } }
+                .onFailure { err -> _uiState.update { it.copy(browseBusy = false, actionError = err.localizedMessage) } }
+        }
+    }
+
+    fun toggleFolderPaused(folderId: String, paused: Boolean) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            runCatching { repository.setFolderPaused(srv, folderId, paused) }
+                .onSuccess { refresh() }
+                .onFailure { err -> _uiState.update { it.copy(actionError = err.localizedMessage) } }
+        }
+    }
+
+    fun addRemoteFolder(id: String, label: String, path: String) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            runCatching { repository.addRemoteFolder(srv, id, label, path) }
+                .onSuccess {
+                    _uiState.update { it.copy(actionMessage = "تمت إضافة المجلد $label") }
+                    refresh()
+                }
+                .onFailure { err -> _uiState.update { it.copy(actionError = err.localizedMessage) } }
+        }
+    }
+
+    fun setCustomBandwidth(mode: String, maxSendKbps: Int, maxRecvKbps: Int) {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            runCatching { repository.setCustomBandwidth(srv, mode, maxSendKbps, maxRecvKbps) }
+                .onSuccess {
+                    _uiState.update { it.copy(actionMessage = "تم تحديث حدود السرعة") }
+                    refresh()
+                }
+                .onFailure { err -> _uiState.update { it.copy(actionError = err.localizedMessage) } }
+        }
+    }
+
+    fun restartServer() {
+        val srv = _uiState.value.snapshot?.server ?: return
+        viewModelScope.launch {
+            runCatching { repository.restartServer(srv) }
+                .onSuccess { _uiState.update { it.copy(actionMessage = "تم إرسال أمر إعادة تشغيل Sync DS") } }
+                .onFailure { err -> _uiState.update { it.copy(actionError = err.localizedMessage) } }
         }
     }
 }

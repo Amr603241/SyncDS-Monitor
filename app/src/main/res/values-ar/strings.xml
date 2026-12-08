@@ -82,4 +82,23 @@
     <string name="paste_invite">لصق دعوة STINV1</string>
     <string name="up_to_date">التطبيق محدّث إلى آخر إصدار.</string>
     <string name="grant_install_permission">السماح بالتثبيت</string>
+    <string name="browse_files">تصفح الملفات</string>
+    <string name="download_file">تنزيل</string>
+    <string name="share_link">رابط مشاركة مؤقت</string>
+    <string name="share_password_optional">كلمة مرور (اختياري)</string>
+    <string name="generate_share_link">إنشاء الرابط</string>
+    <string name="share_link_ready">رابط المشاركة جاهز</string>
+    <string name="copy_link">نسخ الرابط</string>
+    <string name="command_center_title">مركز التحكم عن بُعد</string>
+    <string name="add_remote_folder">إضافة مجلد عن بُعد</string>
+    <string name="folder_label_hint">اسم المجلد</string>
+    <string name="speed_limits_title">تحديد حدود السرعة</string>
+    <string name="apply_limits">تطبيق الحدود</string>
+    <string name="restart_syncds_service">إعادة تشغيل خدمة Sync DS</string>
+    <string name="restart_confirm_msg">هل أنت متأكد من إعادة تشغيل خدمة Sync DS عن بُعد؟</string>
+    <string name="confirm">تأكيد</string>
+    <string name="join_with_pin">اقتران جهاز برمز 6 أرقام</string>
+    <string name="optional_host_hint">عنوان الجهاز / IP المحلي (اختياري)</string>
+    <string name="connect_device_btn">ربط الجهاز</string>
+    <string name="search_hint">بحث في الملفات…</string>
 </resources>

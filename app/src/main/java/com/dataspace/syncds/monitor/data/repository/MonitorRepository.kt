@@ -5,8 +5,10 @@ import com.dataspace.syncds.monitor.data.local.ServerProfileDao
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
 import com.dataspace.syncds.monitor.data.remote.ActivityItemDto
 import com.dataspace.syncds.monitor.data.remote.AuditEntryDto
+import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.remote.ConflictItemDto
 import com.dataspace.syncds.monitor.data.remote.ConflictResolveRequestDto
+import com.dataspace.syncds.monitor.data.remote.CreateFolderRequestDto
 import com.dataspace.syncds.monitor.data.remote.DbStatusDto
 import com.dataspace.syncds.monitor.data.remote.FleetDigestDto
 import com.dataspace.syncds.monitor.data.remote.FleetSummaryDto
@@ -17,6 +19,7 @@ import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
 import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
 import com.dataspace.syncds.monitor.data.remote.PairPinResponseDto
 import com.dataspace.syncds.monitor.data.remote.SendNoteRequestDto
+import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
 import com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory
 import com.dataspace.syncds.monitor.data.remote.SystemConfigDto
 import com.dataspace.syncds.monitor.data.remote.SystemConnectionsDto
@@ -206,25 +209,44 @@ class MonitorRepository @Inject constructor(
         }
     }
 
+    private suspend fun ensureAdminUnlocked(api: com.dataspace.syncds.monitor.data.remote.SyncDsApiService) {
+        val lock = runCatching { api.getLockStatus() }.getOrNull() ?: return
+        if (lock.locked || lock.role.equals("viewer", ignoreCase = true)) {
+            error("واجهة Sync DS مقفلة أو بوضع المشاهد فقط؛ افتح القفل بحساب Admin أولاً.")
+        }
+    }
+
     suspend fun fixAllHealth(server: ServerProfileEntity): HealthFixAllResultDto =
-        apiFactory.create(server.baseUrl, serverId = server.id).postHealthFixAll()
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postHealthFixAll()
+        }
 
     suspend fun setDevicePaused(server: ServerProfileEntity, deviceId: String, paused: Boolean) {
-        val api = apiFactory.create(server.baseUrl, serverId = server.id)
-        if (paused) api.postPauseDevice(deviceId) else api.postResumeDevice(deviceId)
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            if (paused) api.postPauseDevice(deviceId) else api.postResumeDevice(deviceId)
+        }
     }
 
     suspend fun upgradeDeviceLink(server: ServerProfileEntity, deviceId: String) {
-        apiFactory.create(server.baseUrl, serverId = server.id)
-            .postUpgradeDeviceLink(UpgradeLinkRequestDto(deviceID = deviceId))
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postUpgradeDeviceLink(UpgradeLinkRequestDto(deviceID = deviceId))
+        }
     }
 
     suspend fun generateQuickPairPin(server: ServerProfileEntity): PairPinResponseDto =
-        apiFactory.create(server.baseUrl, serverId = server.id).postGeneratePairPin()
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postGeneratePairPin()
+        }
 
     suspend fun joinWithQuickPairPin(server: ServerProfileEntity, pin: String, hostHint: String = "") {
-        apiFactory.create(server.baseUrl, serverId = server.id)
-            .postPairJoin(PairJoinRequestDto(pin = pin.trim(), hostHint = hostHint.trim()))
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postPairJoin(PairJoinRequestDto(pin = pin.trim(), hostHint = hostHint.trim()))
+        }
     }
 
     suspend fun deleteServer(serverId: String) {
@@ -247,11 +269,14 @@ class MonitorRepository @Inject constructor(
     }
 
     suspend fun rescanFolder(server: ServerProfileEntity, folderId: String) {
-        apiFactory.create(server.baseUrl, serverId = server.id).postDbScan(folderId)
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postDbScan(folderId)
+        }
     }
 
     suspend fun fetchConflicts(server: ServerProfileEntity): List<ConflictItemDto> =
-        apiFactory.create(server.baseUrl, serverId = server.id).getConflicts().conflicts
+        withFailover(server) { api, _, _ -> api.getConflicts().conflicts }
 
     suspend fun resolveConflict(
         server: ServerProfileEntity,
@@ -259,17 +284,20 @@ class MonitorRepository @Inject constructor(
         conflictPath: String,
         strategy: String,
     ) {
-        apiFactory.create(server.baseUrl, serverId = server.id).postResolveConflict(
-            ConflictResolveRequestDto(
-                folderID = folderId,
-                conflictPath = conflictPath,
-                strategy = strategy,
-            ),
-        )
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postResolveConflict(
+                ConflictResolveRequestDto(
+                    folderID = folderId,
+                    conflictPath = conflictPath,
+                    strategy = strategy,
+                ),
+            )
+        }
     }
 
     suspend fun fetchActivity(server: ServerProfileEntity): List<ActivityItemDto> =
-        apiFactory.create(server.baseUrl, serverId = server.id).getActivity(50).items
+        withFailover(server) { api, _, _ -> api.getActivity(50).items }
 
     suspend fun fetchAudit(server: ServerProfileEntity): List<AuditEntryDto> =
         withFailover(server) { api, _, _ -> api.getAudit(50).entries }
@@ -292,4 +320,72 @@ class MonitorRepository @Inject constructor(
 
     suspend fun parseSmartInviteOnServer(server: ServerProfileEntity, token: String) =
         withFailover(server) { api, _, _ -> api.postParseInvite(InviteParseRequestDto(token)) }
+
+    suspend fun browseFolder(server: ServerProfileEntity, folderId: String, prefix: String): List<BrowseEntryDto> =
+        withFailover(server) { api, _, _ -> api.getDbBrowse(folderId = folderId, prefix = prefix, levels = 1) }
+
+    suspend fun downloadFileToCache(
+        server: ServerProfileEntity,
+        folderId: String,
+        relPath: String,
+        fileName: String,
+        cacheDir: java.io.File,
+    ): java.io.File = withFailover(server) { api, _, _ ->
+        ensureAdminUnlocked(api)
+        val dir = java.io.File(cacheDir, "downloads").apply { mkdirs() }
+        val outFile = java.io.File(dir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+        api.downloadFile(folderId, relPath).byteStream().use { input ->
+            outFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        outFile
+    }
+
+    suspend fun createShareLink(
+        server: ServerProfileEntity,
+        folderId: String,
+        relPath: String,
+        ttlMinutes: Int = 60,
+        password: String = "",
+    ): String = withFailover(server) { api, usedUrl, _ ->
+        ensureAdminUnlocked(api)
+        val resp = api.postCreateShareLink(
+            ShareLinkRequestDto(folder = folderId, path = relPath, ttlMinutes = ttlMinutes, password = password),
+        )
+        usedUrl.trimEnd('/') + resp.urlPath
+    }
+
+    suspend fun setFolderPaused(server: ServerProfileEntity, folderId: String, paused: Boolean) {
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.patchFolderPaused(folderId, mapOf("paused" to paused))
+        }
+    }
+
+    suspend fun addRemoteFolder(server: ServerProfileEntity, id: String, label: String, path: String) {
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postAddFolder(CreateFolderRequestDto(id = id.trim(), label = label.trim(), path = path.trim()))
+        }
+    }
+
+    suspend fun setCustomBandwidth(server: ServerProfileEntity, mode: String, maxSendKbps: Int, maxRecvKbps: Int): TurboModeDto =
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postTurboMode(
+                mapOf(
+                    "mode" to mode,
+                    "maxSendKbps" to maxSendKbps.toString(),
+                    "maxRecvKbps" to maxRecvKbps.toString(),
+                ),
+            )
+        }
+
+    suspend fun restartServer(server: ServerProfileEntity) {
+        withFailover(server) { api, _, _ ->
+            ensureAdminUnlocked(api)
+            api.postSystemRestart()
+        }
+    }
 }
