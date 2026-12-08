@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -20,9 +22,15 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -42,6 +50,7 @@ fun SettingsScreen(
     updateState: AppUpdateState,
     onSelectServer: (String) -> Unit,
     onDeleteServer: (String) -> Unit,
+    onUpdateServerWanUrl: (String, String) -> Unit,
     onAddServer: () -> Unit,
     onThemeChange: (MonitorThemeMode) -> Unit,
     onLanguageChange: (String) -> Unit,
@@ -50,6 +59,9 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
 ) {
+    var editingWanServer by remember { mutableStateOf<ServerProfileEntity?>(null) }
+    var wanDraft by remember { mutableStateOf("") }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -84,6 +96,21 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (srv.fallbackUrl.isNotBlank()) {
+                            LtrText(
+                                text = "WAN: ${srv.fallbackUrl}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            editingWanServer = srv
+                            wanDraft = srv.fallbackUrl
+                        },
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_wan_url))
                     }
                     IconButton(onClick = { onDeleteServer(srv.id) }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete")
@@ -268,6 +295,38 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    editingWanServer?.let { srv ->
+        AlertDialog(
+            onDismissRequest = { editingWanServer = null },
+            title = { Text(stringResource(R.string.edit_wan_url)) },
+            text = {
+                OutlinedTextField(
+                    value = wanDraft,
+                    onValueChange = { wanDraft = it },
+                    label = { Text(stringResource(R.string.fallback_url_label)) },
+                    placeholder = { Text("https://my-node.trycloudflare.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateServerWanUrl(srv.id, wanDraft)
+                        editingWanServer = null
+                    },
+                ) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingWanServer = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 }
 

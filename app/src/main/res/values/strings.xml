@@ -101,4 +101,5 @@
     <string name="optional_host_hint">Host / LAN IP (Optional)</string>
     <string name="connect_device_btn">Connect Device</string>
     <string name="search_hint">Search files…</string>
+    <string name="edit_wan_url">Edit External URL (WAN / Tunnel)</string>
 </resources>

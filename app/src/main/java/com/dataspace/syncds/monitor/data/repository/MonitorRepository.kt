@@ -146,11 +146,22 @@ class MonitorRepository @Inject constructor(
         )
     }
 
+    suspend fun updateServerWanUrl(serverId: String, fallbackUrl: String) {
+        val srv = serverDao.getAllOnce().firstOrNull { it.id == serverId } ?: return
+        val cleanFallback = if (fallbackUrl.isBlank()) "" else SyncDsApiFactory.normalizeBaseUrl(fallbackUrl)
+        serverDao.upsert(srv.copy(fallbackUrl = cleanFallback))
+    }
+
     private suspend fun <T> withFailover(
         server: ServerProfileEntity,
         block: suspend (com.dataspace.syncds.monitor.data.remote.SyncDsApiService, String, ConnectionPathType) -> T,
     ): T {
-        val primaryApi = apiFactory.create(baseUrl = server.baseUrl, serverId = server.id)
+        val fastLanMs = if (server.fallbackUrl.isNotBlank() && classifyPath(server.baseUrl) == ConnectionPathType.LAN) 1500L else 5000L
+        val primaryApi = apiFactory.create(
+            baseUrl = server.baseUrl,
+            serverId = server.id,
+            connectTimeoutMs = fastLanMs,
+        )
         return try {
             block(primaryApi, server.baseUrl, classifyPath(server.baseUrl))
         } catch (primaryErr: Throwable) {

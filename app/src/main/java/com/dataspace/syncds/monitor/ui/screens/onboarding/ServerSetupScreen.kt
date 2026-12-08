@@ -51,12 +51,19 @@ import com.dataspace.syncds.monitor.ui.components.LtrText
 @Composable
 fun ServerSetupScreen(
     onConnected: () -> Unit,
+    initialInviteUri: String? = null,
     viewModel: ServerSetupViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     var showQr by remember { mutableStateOf(false) }
     var methodTab by remember { mutableIntStateOf(0) } // 0=LAN, 1=PIN, 2=QR/Invite, 3=Manual
     val clipboard = LocalClipboardManager.current
+
+    LaunchedEffect(initialInviteUri) {
+        if (!initialInviteUri.isNullOrBlank()) {
+            viewModel.applyQrPayload(initialInviteUri)
+        }
+    }
 
     LaunchedEffect(state.connected) {
         if (state.connected) {
@@ -172,6 +179,18 @@ fun ServerSetupScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        OutlinedButton(
+                            onClick = {
+                                val clip = clipboard.getText()?.text
+                                if (!clip.isNullOrBlank()) {
+                                    viewModel.applyQrPayload(clip)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null)
+                            Text(text = " " + stringResource(R.string.paste_invite), maxLines = 1)
+                        }
                     }
 
                     2 -> {

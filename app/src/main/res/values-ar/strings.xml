@@ -101,4 +101,5 @@
     <string name="optional_host_hint">عنوان الجهاز / IP المحلي (اختياري)</string>
     <string name="connect_device_btn">ربط الجهاز</string>
     <string name="search_hint">بحث في الملفات…</string>
+    <string name="edit_wan_url">تعديل الرابط الخارجي (WAN / Tunnel)</string>
 </resources>

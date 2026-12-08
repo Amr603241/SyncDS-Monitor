@@ -20,6 +20,7 @@ class SyncDsApiFactory @Inject constructor(
         apiKeyOverride: String? = null,
         serverId: String? = null,
         pinnedFingerprintOverride: String? = null,
+        connectTimeoutMs: Long = 5000L,
     ): SyncDsApiService {
         val clean = normalizeBaseUrl(baseUrl)
         val normalizedBase = if (clean.endsWith("/")) clean else "$clean/"
@@ -30,6 +31,7 @@ class SyncDsApiFactory @Inject constructor(
             pinnedFingerprintProvider = {
                 pinnedFingerprintOverride ?: serverId?.let { vault.getCertFingerprint(it) }
             },
+            connectTimeoutMs = connectTimeoutMs,
         )
         return Retrofit.Builder()
             .baseUrl(normalizedBase)

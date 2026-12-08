@@ -191,4 +191,23 @@ class SyncDsApiServiceTest {
         api.postSystemRestart()
         assertEquals("/rest/system/restart", server.takeRequest().path)
     }
+
+    @Test
+    fun `parseInvitePayload decodes STINV1 and syncds deep links with LAN and WAN`() {
+        val rawJson = """{"lanUrl":"http://192.168.1.5:8384","wanUrl":"https://node.trycloudflare.com","apiKey":"k123","tlsCertSha256":"AABB","deviceName":"PC1"}"""
+        val b64 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(rawJson.toByteArray(Charsets.UTF_8))
+        val stinv = com.dataspace.syncds.monitor.ui.screens.onboarding.ServerSetupViewModel.parseInvitePayload("STINV1:$b64")
+        assertEquals("http://192.168.1.5:8384", stinv?.lanUrl)
+        assertEquals("https://node.trycloudflare.com", stinv?.wanUrl)
+        assertEquals("k123", stinv?.apiKey)
+        assertEquals("AABB", stinv?.certSha256)
+        assertEquals("PC1", stinv?.name)
+
+        val deep = com.dataspace.syncds.monitor.ui.screens.onboarding.ServerSetupViewModel.parseInvitePayload(
+            "syncds://pair?url=http%3A%2F%2F192.168.1.5%3A8384&fallback=https%3A%2F%2Fnode.trycloudflare.com&key=k123&name=PC1",
+        )
+        assertEquals("http://192.168.1.5:8384", deep?.lanUrl)
+        assertEquals("https://node.trycloudflare.com", deep?.wanUrl)
+        assertEquals("k123", deep?.apiKey)
+    }
 }

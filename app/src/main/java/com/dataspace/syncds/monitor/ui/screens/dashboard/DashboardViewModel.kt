@@ -111,6 +111,13 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    fun updateServerWanUrl(serverId: String, fallbackUrl: String) {
+        viewModelScope.launch {
+            repository.updateServerWanUrl(serverId, fallbackUrl)
+            refresh()
+        }
+    }
+
     fun deleteServer(serverId: String) {
         viewModelScope.launch {
             repository.deleteServer(serverId)

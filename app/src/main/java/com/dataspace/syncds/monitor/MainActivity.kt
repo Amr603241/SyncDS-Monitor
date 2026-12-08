@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val initialExtraRoute = intent?.getStringExtra(NotificationHelper.EXTRA_ROUTE)
+        val initialDeepLink = intent?.data?.toString()
         setContent {
             val dashboardVm: DashboardViewModel = hiltViewModel()
             val servers by dashboardVm.servers.collectAsState()
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = backStackEntry?.destination?.route
                     val startRoute = when {
+                        !initialDeepLink.isNullOrBlank() -> "setup"
                         servers.isEmpty() -> "setup"
                         !initialExtraRoute.isNullOrBlank() -> initialExtraRoute
                         else -> "dashboard"
@@ -161,6 +163,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 composable("setup") {
                                     ServerSetupScreen(
+                                        initialInviteUri = initialDeepLink,
                                         onConnected = {
                                             dashboardVm.refresh()
                                             navController.navigate("dashboard") {
@@ -237,6 +240,7 @@ class MainActivity : ComponentActivity() {
                                         updateState = updateState,
                                         onSelectServer = dashboardVm::selectServer,
                                         onDeleteServer = dashboardVm::deleteServer,
+                                        onUpdateServerWanUrl = dashboardVm::updateServerWanUrl,
                                         onAddServer = { navController.navigate("setup") },
                                         onThemeChange = dashboardVm::setThemeMode,
                                         onLanguageChange = dashboardVm::setLanguageCode,

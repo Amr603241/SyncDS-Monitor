@@ -14,6 +14,7 @@ class OkHttpClientFactory @Inject constructor() {
     fun create(
         apiKeyProvider: () -> String?,
         pinnedFingerprintProvider: () -> String?,
+        connectTimeoutMs: Long = 5000L,
     ): OkHttpClient {
         val trustManager = TofuTrustManager(pinnedFingerprintProvider)
         val sslContext = SSLContext.getInstance("TLS").apply {
@@ -30,7 +31,7 @@ class OkHttpClientFactory @Inject constructor() {
             }
         }
         return OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .sslSocketFactory(sslContext.socketFactory, trustManager)

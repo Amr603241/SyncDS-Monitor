@@ -18,7 +18,17 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import retrofit2.HttpException
 import java.io.IOException
+import java.net.URLDecoder
+import java.util.Base64
 import javax.inject.Inject
+
+data class ParsedInvitePayload(
+    val lanUrl: String = "",
+    val wanUrl: String = "",
+    val apiKey: String = "",
+    val certSha256: String? = null,
+    val name: String = "",
+)
 
 data class PendingTofuCert(
     val fingerprint: String,
@@ -82,54 +92,83 @@ class ServerSetupViewModel @Inject constructor(
     }
 
     fun applyQrPayload(raw: String) {
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("syncds://", ignoreCase = true)) {
-            runCatching {
-                val uri = Uri.parse(trimmed)
-                val url = uri.getQueryParameter("url").orEmpty()
-                val fallback = uri.getQueryParameter("fallback").orEmpty()
-                val key = uri.getQueryParameter("key").orEmpty()
-                val name = uri.getQueryParameter("name").orEmpty()
-                val cert = uri.getQueryParameter("cert").orEmpty().ifBlank { null }
-                _uiState.update {
-                    it.copy(
-                        baseUrl = url.ifBlank { it.baseUrl },
-                        fallbackUrl = fallback.ifBlank { it.fallbackUrl },
-                        apiKey = key.ifBlank { it.apiKey },
-                        name = name.ifBlank { it.name },
-                        error = null,
-                    )
-                }
-                if (url.isNotBlank() && key.isNotBlank()) {
-                    testAndSave(pinnedFingerprint = cert)
-                }
+        val parsed = parseInvitePayload(raw, json)
+        if (parsed != null) {
+            val primary = parsed.lanUrl.ifBlank { parsed.wanUrl }
+            val fallback = if (parsed.lanUrl.isNotBlank()) parsed.wanUrl else ""
+            _uiState.update {
+                it.copy(
+                    baseUrl = primary.ifBlank { it.baseUrl },
+                    fallbackUrl = fallback.ifBlank { it.fallbackUrl },
+                    apiKey = parsed.apiKey.ifBlank { it.apiKey },
+                    name = parsed.name.ifBlank { it.name },
+                    error = null,
+                )
             }
-            return
-        }
-        if (trimmed.startsWith("{")) {
-            runCatching {
-                val obj = json.parseToJsonElement(trimmed).jsonObject
-                val url = obj["url"]?.jsonPrimitive?.content.orEmpty()
-                val fallback = obj["fallbackUrl"]?.jsonPrimitive?.content.orEmpty()
-                val key = obj["apiKey"]?.jsonPrimitive?.content.orEmpty()
-                val name = obj["name"]?.jsonPrimitive?.content.orEmpty()
-                _uiState.update {
-                    it.copy(
-                        baseUrl = url.ifBlank { it.baseUrl },
-                        fallbackUrl = fallback.ifBlank { it.fallbackUrl },
-                        apiKey = key.ifBlank { it.apiKey },
-                        name = name.ifBlank { it.name },
-                        error = null,
-                    )
-                }
-                if (url.isNotBlank() && key.isNotBlank()) {
-                    testAndSave()
-                }
+            if (primary.isNotBlank() && parsed.apiKey.isNotBlank()) {
+                testAndSave(pinnedFingerprint = parsed.certSha256)
             }
             return
         }
         _uiState.update {
-            it.copy(error = "الرمز الممسوح ليس رابط اقتران Sync DS. استخدم رمز 6 أرقام أو أدخل رابط الخادم ومفتاح API.")
+            it.copy(error = "الرمز الممسوح ليس رابط اقتران Sync DS. استخدم رمز 6 أرقام أو لصق رابط STINV1.")
+        }
+    }
+
+    companion object {
+        fun parseInvitePayload(raw: String, json: Json = Json { ignoreUnknownKeys = true }): ParsedInvitePayload? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+
+            if (trimmed.startsWith("STINV1:", ignoreCase = true)) {
+                return runCatching {
+                    val b64 = trimmed.substring(7).trim()
+                    val decoded = String(Base64.getUrlDecoder().decode(b64), Charsets.UTF_8)
+                    val obj = json.parseToJsonElement(decoded).jsonObject
+                    ParsedInvitePayload(
+                        lanUrl = obj["lanUrl"]?.jsonPrimitive?.content.orEmpty(),
+                        wanUrl = obj["wanUrl"]?.jsonPrimitive?.content.orEmpty(),
+                        apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
+                        certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
+                        name = obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
+                    )
+                }.getOrNull()
+            }
+
+            if (trimmed.startsWith("syncds://", ignoreCase = true) ||
+                (trimmed.startsWith("https://", ignoreCase = true) && trimmed.contains("/syncds/pair"))
+            ) {
+                return runCatching {
+                    val query = trimmed.substringAfter("?", "")
+                    val params = query.split("&").mapNotNull { part ->
+                        val idx = part.indexOf('=')
+                        if (idx <= 0) null
+                        else URLDecoder.decode(part.substring(0, idx), "UTF-8") to
+                            URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                    }.toMap()
+                    ParsedInvitePayload(
+                        lanUrl = params["url"].orEmpty(),
+                        wanUrl = params["fallback"].orEmpty(),
+                        apiKey = params["key"].orEmpty(),
+                        certSha256 = params["cert"]?.ifBlank { null },
+                        name = params["name"].orEmpty(),
+                    )
+                }.getOrNull()
+            }
+
+            if (trimmed.startsWith("{")) {
+                return runCatching {
+                    val obj = json.parseToJsonElement(trimmed).jsonObject
+                    ParsedInvitePayload(
+                        lanUrl = obj["url"]?.jsonPrimitive?.content.orEmpty(),
+                        wanUrl = obj["fallbackUrl"]?.jsonPrimitive?.content.orEmpty(),
+                        apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
+                        certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
+                        name = obj["name"]?.jsonPrimitive?.content.orEmpty(),
+                    )
+                }.getOrNull()
+            }
+            return null
         }
     }
 
