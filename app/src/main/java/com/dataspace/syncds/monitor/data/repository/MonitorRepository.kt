@@ -69,8 +69,13 @@ class MonitorRepository @Inject constructor(
         fallbackUrl: String = "",
         pinnedFingerprint: String? = null,
     ): ServerProfileEntity {
-        val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
-        val cleanFallback = if (fallbackUrl.isBlank()) "" else SyncDsApiFactory.normalizeBaseUrl(fallbackUrl)
+        val sanitizedFallback = SyncDsApiFactory.sanitizeUrl(fallbackUrl)
+        val sanitizedPrimary = SyncDsApiFactory.sanitizeUrl(baseUrl).ifBlank { sanitizedFallback }
+        if (sanitizedPrimary.isBlank()) {
+            throw java.io.IOException("لا يوجد عنوان خادم صالح للاتصال (تم تجاهل العنوان غير القابل للتوجيه).")
+        }
+        val cleanUrl = sanitizedPrimary
+        val cleanFallback = if (sanitizedFallback == cleanUrl) "" else sanitizedFallback
         val lanTimeoutMs = if (cleanFallback.isNotBlank() && classifyPath(cleanUrl) == ConnectionPathType.LAN) 1500L else 5000L
 
         var usedUrl = cleanUrl
@@ -139,7 +144,10 @@ class MonitorRepository @Inject constructor(
         fallbackUrl: String = "",
         pinnedFingerprint: String? = null,
     ): ServerProfileEntity {
-        val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
+        val cleanUrl = SyncDsApiFactory.sanitizeUrl(baseUrl)
+        if (cleanUrl.isBlank()) {
+            throw java.io.IOException("عنوان الخادم غير صالح أو غير قابل للتوجيه من الهاتف.")
+        }
         var capturedCertFp = pinnedFingerprint
 
         suspend fun callPair(url: String, fp: String?): Pair<String, com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto> {
@@ -172,9 +180,12 @@ class MonitorRepository @Inject constructor(
                 throw ex
             }
         }
-        val targetUrl = pairResp.lanUrl.ifBlank { resolvedUrl }
-        val targetFallback = pairResp.wanUrl
-            .ifBlank { fallbackUrl }
+        val cleanLan = SyncDsApiFactory.sanitizeUrl(pairResp.lanUrl)
+        val cleanWan = SyncDsApiFactory.sanitizeUrl(pairResp.wanUrl)
+        val cleanFallbackInput = SyncDsApiFactory.sanitizeUrl(fallbackUrl)
+        val targetUrl = cleanLan.ifBlank { resolvedUrl }
+        val targetFallback = cleanWan
+            .ifBlank { cleanFallbackInput }
             .ifBlank { if (resolvedUrl != targetUrl) resolvedUrl else "" }
         val targetCert = pairResp.tlsCertSha256.ifBlank { capturedCertFp.orEmpty() }.ifBlank { null }
         return testAndSaveServer(

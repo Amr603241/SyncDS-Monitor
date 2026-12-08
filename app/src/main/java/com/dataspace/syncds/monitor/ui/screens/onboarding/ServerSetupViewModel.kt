@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.dataspace.syncds.monitor.core.network.DiscoveredLanServer
 import com.dataspace.syncds.monitor.core.network.LanDiscoveryScanner
 import com.dataspace.syncds.monitor.core.network.UntrustedServerCertException
+import com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory
 import com.dataspace.syncds.monitor.data.repository.MonitorRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,8 +96,10 @@ class ServerSetupViewModel @Inject constructor(
     fun applyQrPayload(raw: String) {
         val parsed = parseInvitePayload(raw, json)
         if (parsed != null) {
-            val primary = parsed.lanUrl.ifBlank { parsed.wanUrl }
-            val fallback = if (parsed.lanUrl.isNotBlank()) parsed.wanUrl else ""
+            val cleanLan = SyncDsApiFactory.sanitizeUrl(parsed.lanUrl)
+            val cleanWan = SyncDsApiFactory.sanitizeUrl(parsed.wanUrl)
+            val primary = cleanLan.ifBlank { cleanWan }
+            val fallback = if (cleanLan.isNotBlank()) cleanWan else ""
             _uiState.update {
                 it.copy(
                     baseUrl = primary.ifBlank { it.baseUrl },
@@ -134,8 +137,8 @@ class ServerSetupViewModel @Inject constructor(
                     val decoded = String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
                     val obj = json.parseToJsonElement(decoded).jsonObject
                     ParsedInvitePayload(
-                        lanUrl = obj["lanUrl"]?.jsonPrimitive?.content.orEmpty(),
-                        wanUrl = obj["wanUrl"]?.jsonPrimitive?.content.orEmpty(),
+                        lanUrl = SyncDsApiFactory.sanitizeUrl(obj["lanUrl"]?.jsonPrimitive?.content.orEmpty()),
+                        wanUrl = SyncDsApiFactory.sanitizeUrl(obj["wanUrl"]?.jsonPrimitive?.content.orEmpty()),
                         apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
                         certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
                         name = obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
@@ -155,8 +158,8 @@ class ServerSetupViewModel @Inject constructor(
                             URLDecoder.decode(part.substring(idx + 1), "UTF-8")
                     }.toMap()
                     ParsedInvitePayload(
-                        lanUrl = params["url"].orEmpty(),
-                        wanUrl = params["fallback"].orEmpty(),
+                        lanUrl = SyncDsApiFactory.sanitizeUrl(params["url"].orEmpty()),
+                        wanUrl = SyncDsApiFactory.sanitizeUrl(params["fallback"].orEmpty()),
                         apiKey = params["key"].orEmpty(),
                         certSha256 = params["cert"]?.ifBlank { null },
                         name = params["name"].orEmpty(),
@@ -193,13 +196,10 @@ class ServerSetupViewModel @Inject constructor(
                     runCatching { lanScanner.scanPort8384() }.getOrDefault(emptyList())
                 }
                 val candidates = linkedSetOf<String>()
-                if (current.baseUrl.isNotBlank()) {
-                    candidates += current.baseUrl
-                }
-                discovered.forEach { candidates += it.url }
-                if (current.fallbackUrl.isNotBlank()) {
-                    candidates += current.fallbackUrl
-                }
+                SyncDsApiFactory.sanitizeUrl(current.baseUrl).takeIf { it.isNotBlank() }?.let { candidates += it }
+                discovered.mapNotNull { SyncDsApiFactory.sanitizeUrl(it.url).takeIf { u -> u.isNotBlank() } }
+                    .forEach { candidates += it }
+                SyncDsApiFactory.sanitizeUrl(current.fallbackUrl).takeIf { it.isNotBlank() }?.let { candidates += it }
                 if (candidates.isEmpty()) {
                     val subnet = lanScanner.localSubnetPrefixes().firstOrNull()?.let { "$it.x" } ?: "Wi-Fi"
                     throw IOException("لم يُعثر على خادم Sync DS في الشبكة ($subnet) على المنفذ 8384. افتح نافذة الاقتران على الحاسوب أو أدخل الرابط يدوياً.")

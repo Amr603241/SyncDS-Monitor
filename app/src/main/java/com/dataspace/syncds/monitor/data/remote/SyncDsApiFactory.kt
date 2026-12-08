@@ -42,9 +42,31 @@ class SyncDsApiFactory @Inject constructor(
     }
 
     companion object {
+        fun isUnroutableHost(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return true
+            val host = runCatching {
+                val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
+                java.net.URI(withScheme).host?.lowercase()?.trim('[', ']')
+            }.getOrNull() ?: trimmed.substringBefore(":").lowercase().trim('[', ']')
+            return host.isEmpty() ||
+                host == "0.0.0.0" ||
+                host == "::" ||
+                host == "::1" ||
+                host == "localhost" ||
+                host.startsWith("127.") ||
+                host.startsWith("169.254.")
+        }
+
+        fun sanitizeUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty() || isUnroutableHost(trimmed)) return ""
+            return normalizeBaseUrl(trimmed)
+        }
+
         fun normalizeBaseUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return "http://127.0.0.1:8384"
+            require(trimmed.isNotEmpty()) { "Server URL cannot be empty" }
             if (trimmed.startsWith("http://", ignoreCase = true) ||
                 trimmed.startsWith("https://", ignoreCase = true)
             ) {
@@ -52,9 +74,7 @@ class SyncDsApiFactory @Inject constructor(
             }
             val isLocalIp = trimmed.startsWith("192.168.") ||
                 trimmed.startsWith("10.") ||
-                trimmed.startsWith("172.") ||
-                trimmed.startsWith("127.") ||
-                trimmed.startsWith("localhost")
+                trimmed.startsWith("172.")
             val withScheme = if (isLocalIp) "http://$trimmed" else "https://$trimmed"
             return if (isLocalIp && !trimmed.contains(":")) "$withScheme:8384" else withScheme
         }
