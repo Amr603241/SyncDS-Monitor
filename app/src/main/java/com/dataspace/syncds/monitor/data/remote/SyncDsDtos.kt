@@ -261,7 +261,10 @@ data class MonitorPairRequestDto(
 
 @Serializable
 data class MonitorPairResponseDto(
+    val lanUrl: String = "",
+    val wanUrl: String = "",
     val apiKey: String = "",
+    val tlsCertSha256: String = "",
     val deviceName: String = "",
     val deviceID: String = "",
 )

@@ -131,12 +131,15 @@ class MonitorRepository @Inject constructor(
                 throw ex
             }
         }
+        val targetUrl = pairResp.lanUrl.ifBlank { resolvedUrl }
+        val targetFallback = pairResp.wanUrl.ifBlank { fallbackUrl }
+        val targetCert = pairResp.tlsCertSha256.ifBlank { pinnedFingerprint.orEmpty() }.ifBlank { null }
         return testAndSaveServer(
             name = name.ifBlank { pairResp.deviceName },
-            baseUrl = resolvedUrl,
+            baseUrl = targetUrl,
             apiKey = pairResp.apiKey,
-            fallbackUrl = fallbackUrl,
-            pinnedFingerprint = pinnedFingerprint,
+            fallbackUrl = targetFallback,
+            pinnedFingerprint = targetCert,
         )
     }
 

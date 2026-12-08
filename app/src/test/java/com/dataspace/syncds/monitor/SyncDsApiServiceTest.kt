@@ -141,16 +141,29 @@ class SyncDsApiServiceTest {
     }
 
     @Test
-    fun `postMonitorPair exchanges 6-digit PIN for API key`() = kotlinx.coroutines.runBlocking {
+    fun `postMonitorPair exchanges 6-digit PIN for full pairing bundle`() = kotlinx.coroutines.runBlocking {
         server.enqueue(
             okhttp3.mockwebserver.MockResponse().setBody(
-                """{"apiKey":"secret-key-123","deviceName":"MyPC","deviceID":"DEV-ABC"}""",
+                """{"lanUrl":"https://192.168.1.10:8384","wanUrl":"https://sync.example.com","apiKey":"secret-key-123","tlsCertSha256":"AABBCC","deviceName":"MyPC","deviceID":"DEV-ABC"}""",
             ),
         )
         val resp = api.postMonitorPair(com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto(pin = "138820"))
+        assertEquals("https://192.168.1.10:8384", resp.lanUrl)
+        assertEquals("https://sync.example.com", resp.wanUrl)
         assertEquals("secret-key-123", resp.apiKey)
+        assertEquals("AABBCC", resp.tlsCertSha256)
         assertEquals("MyPC", resp.deviceName)
         val req = server.takeRequest()
         assertEquals("/rest/noauth/monitor/pair", req.path)
+    }
+
+    @Test
+    fun `selectApkAsset prefers signed non-empty APK`() {
+        val assets = listOf(
+            com.dataspace.syncds.monitor.core.update.GithubAssetDto("app-unsigned.apk", "https://ex/u.apk", 1024L),
+            com.dataspace.syncds.monitor.core.update.GithubAssetDto("Sync-DS-Monitor-v1.1.1.apk", "https://ex/s.apk", 5_000_000L),
+        )
+        val picked = com.dataspace.syncds.monitor.core.update.AppUpdateManager.selectApkAsset(assets)
+        assertEquals("Sync-DS-Monitor-v1.1.1.apk", picked?.name)
     }
 }

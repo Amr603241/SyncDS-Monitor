@@ -90,6 +90,7 @@ class ServerSetupViewModel @Inject constructor(
                 val fallback = uri.getQueryParameter("fallback").orEmpty()
                 val key = uri.getQueryParameter("key").orEmpty()
                 val name = uri.getQueryParameter("name").orEmpty()
+                val cert = uri.getQueryParameter("cert").orEmpty().ifBlank { null }
                 _uiState.update {
                     it.copy(
                         baseUrl = url.ifBlank { it.baseUrl },
@@ -100,7 +101,7 @@ class ServerSetupViewModel @Inject constructor(
                     )
                 }
                 if (url.isNotBlank() && key.isNotBlank()) {
-                    testAndSave()
+                    testAndSave(pinnedFingerprint = cert)
                 }
             }
             return

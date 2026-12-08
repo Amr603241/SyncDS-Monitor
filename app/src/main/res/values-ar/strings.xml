@@ -80,4 +80,6 @@
     <string name="manual_connect_hint">أدخل عنوان IP المحلي أو رابط النفق ومفتاح API للخادم.</string>
     <string name="quick_pair_hint">أدخل رمز الاقتران المكون من 6 أرقام الظاهر في Sync DS على حاسوبك.</string>
     <string name="paste_invite">لصق دعوة STINV1</string>
+    <string name="up_to_date">التطبيق محدّث إلى آخر إصدار.</string>
+    <string name="grant_install_permission">السماح بالتثبيت</string>
 </resources>

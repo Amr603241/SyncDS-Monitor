@@ -80,4 +80,6 @@
     <string name="manual_connect_hint">Enter your server LAN IP or Tunnel URL and API key.</string>
     <string name="quick_pair_hint">Enter the 6-digit pairing PIN shown in Sync DS on your PC.</string>
     <string name="paste_invite">Paste STINV1 Invite</string>
+    <string name="up_to_date">You are on the latest version.</string>
+    <string name="grant_install_permission">Allow &amp; Install</string>
 </resources>

@@ -142,13 +142,27 @@ fun DashboardScreen(
                             enabled = !updateState.downloading,
                         ) {
                             Icon(Icons.Default.CloudDownload, contentDescription = null)
-                            Text(" " + stringResource(R.string.update_now), maxLines = 1)
+                            Text(
+                                text = " " + if (updateState.needsInstallPermission) {
+                                    stringResource(R.string.grant_install_permission)
+                                } else {
+                                    stringResource(R.string.update_now)
+                                },
+                                maxLines = 1,
+                            )
                         }
                     }
                     if (updateState.downloading) {
                         LinearProgressIndicator(
                             progress = { updateState.downloadProgress },
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (!updateState.error.isNullOrBlank()) {
+                        Text(
+                            text = updateState.error.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }

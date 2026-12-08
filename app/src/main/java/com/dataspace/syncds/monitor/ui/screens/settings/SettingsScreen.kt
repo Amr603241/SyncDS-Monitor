@@ -201,13 +201,46 @@ fun SettingsScreen(
                     text = "v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.titleMedium,
                 )
+                if (updateState.updateAvailable) {
+                    Text(
+                        text = "${stringResource(R.string.update_available)}: ${updateState.latestVersion}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (updateState.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = updateState.releaseNotes.take(240),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else if (updateState.checkedOnce && updateState.error == null && !updateState.checking) {
+                    Text(
+                        text = stringResource(R.string.up_to_date),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (updateState.downloading) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { updateState.downloadProgress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (!updateState.error.isNullOrBlank()) {
+                    Text(
+                        text = updateState.error.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
                         onClick = onCheckUpdates,
-                        enabled = !updateState.checking,
+                        enabled = !updateState.checking && !updateState.downloading,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp),
@@ -222,7 +255,14 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
                         ) {
-                            Text(stringResource(R.string.update_now), maxLines = 1)
+                            Text(
+                                text = if (updateState.needsInstallPermission) {
+                                    stringResource(R.string.grant_install_permission)
+                                } else {
+                                    stringResource(R.string.update_now)
+                                },
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
