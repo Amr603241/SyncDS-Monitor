@@ -102,4 +102,10 @@
     <string name="connect_device_btn">Connect Device</string>
     <string name="search_hint">Search files…</string>
     <string name="edit_wan_url">Edit External URL (WAN / Tunnel)</string>
+    <string name="camera_permission_rationale">Camera permission is required to scan Sync DS QR codes.</string>
+    <string name="grant_camera_permission">Grant Camera Permission</string>
+    <string name="instant_pair_btn">Instant Pair</string>
+    <string name="scan_with_camera">Scan with Camera</string>
+    <string name="advanced_manual_toggle">Advanced Manual Setup</string>
+    <string name="retry">Retry</string>
 </resources>

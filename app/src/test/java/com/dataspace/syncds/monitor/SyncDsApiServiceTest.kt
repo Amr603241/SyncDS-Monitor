@@ -209,5 +209,13 @@ class SyncDsApiServiceTest {
         assertEquals("http://192.168.1.5:8384", deep?.lanUrl)
         assertEquals("https://node.trycloudflare.com", deep?.wanUrl)
         assertEquals("k123", deep?.apiKey)
+
+        val qrJson = com.dataspace.syncds.monitor.ui.screens.onboarding.ServerSetupViewModel.parseInvitePayload(
+            """{"url":"https://10.0.0.2:8384","fallbackUrl":"https://wan.ex","apiKey":"k999","tlsCertSha256":"DEAD","name":"NAS"}""",
+        )
+        assertEquals("https://10.0.0.2:8384", qrJson?.lanUrl)
+        assertEquals("https://wan.ex", qrJson?.wanUrl)
+        assertEquals("k999", qrJson?.apiKey)
+        assertEquals("DEAD", qrJson?.certSha256)
     }
 }

@@ -102,4 +102,10 @@
     <string name="connect_device_btn">ربط الجهاز</string>
     <string name="search_hint">بحث في الملفات…</string>
     <string name="edit_wan_url">تعديل الرابط الخارجي (WAN / Tunnel)</string>
+    <string name="camera_permission_rationale">إذن الكاميرا مطلوب لمسح رموز QR في Sync DS.</string>
+    <string name="grant_camera_permission">منح إذن الكاميرا</string>
+    <string name="instant_pair_btn">اقتران فوري</string>
+    <string name="scan_with_camera">مسح بالكاميرا</string>
+    <string name="advanced_manual_toggle">إعداد يدوي متقدم</string>
+    <string name="retry">إعادة المحاولة</string>
 </resources>

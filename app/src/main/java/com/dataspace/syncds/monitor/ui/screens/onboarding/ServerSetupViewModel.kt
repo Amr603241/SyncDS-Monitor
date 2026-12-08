@@ -123,8 +123,15 @@ class ServerSetupViewModel @Inject constructor(
 
             if (trimmed.startsWith("STINV1:", ignoreCase = true)) {
                 return runCatching {
-                    val b64 = trimmed.substring(7).trim()
-                    val decoded = String(Base64.getUrlDecoder().decode(b64), Charsets.UTF_8)
+                    val rawB64 = trimmed.substring(7).replace("\\s+".toRegex(), "")
+                        .replace('-', '+')
+                        .replace('_', '/')
+                    val padded = when (rawB64.length % 4) {
+                        2 -> "$rawB64=="
+                        3 -> "$rawB64="
+                        else -> rawB64
+                    }
+                    val decoded = String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
                     val obj = json.parseToJsonElement(decoded).jsonObject
                     ParsedInvitePayload(
                         lanUrl = obj["lanUrl"]?.jsonPrimitive?.content.orEmpty(),

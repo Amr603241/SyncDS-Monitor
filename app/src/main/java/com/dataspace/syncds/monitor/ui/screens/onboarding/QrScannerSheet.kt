@@ -2,6 +2,7 @@ package com.dataspace.syncds.monitor.ui.screens.onboarding
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -22,6 +23,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,10 +55,25 @@ fun QrScannerSheet(
                 PackageManager.PERMISSION_GRANTED,
         )
     }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val scanner = remember { BarcodeScanning.getClient() }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasPermission = granted
+    }
+
+    BackHandler(onBack = onDismiss)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { boundProvider?.unbindAll() }
+            runCatching { scanner.close() }
+            runCatching { executor.shutdown() }
+        }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -73,12 +90,18 @@ fun QrScannerSheet(
 
             if (!hasPermission) {
                 Text(
-                    text = "Camera permission is required to scan Sync DS QR codes.",
+                    text = stringResource(R.string.camera_permission_rationale),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
-                    Text(text = "Grant Camera Permission")
+                    Text(text = stringResource(R.string.grant_camera_permission))
                 }
+            } else if (!cameraError.isNullOrBlank()) {
+                Text(
+                    text = cameraError.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
             } else {
                 var handled by remember { mutableStateOf(false) }
                 AndroidView(
@@ -88,38 +111,38 @@ fun QrScannerSheet(
                     factory = { ctx ->
                         val previewView = PreviewView(ctx)
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                        val executor = Executors.newSingleThreadExecutor()
-                        val scanner = BarcodeScanning.getClient()
 
                         cameraProviderFuture.addListener({
-                            val cameraProvider = cameraProviderFuture.get()
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = previewView.surfaceProvider
-                            }
-                            val analysis = ImageAnalysis.Builder()
-                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .build()
-                            analysis.setAnalyzer(executor) { imageProxy ->
-                                val mediaImage = imageProxy.image
-                                if (mediaImage != null && !handled) {
-                                    val input = InputImage.fromMediaImage(
-                                        mediaImage,
-                                        imageProxy.imageInfo.rotationDegrees,
-                                    )
-                                    scanner.process(input)
-                                        .addOnSuccessListener { barcodes ->
-                                            val raw = barcodes.firstOrNull()?.rawValue
-                                            if (!raw.isNullOrBlank() && !handled) {
-                                                handled = true
-                                                onScanned(raw)
-                                            }
-                                        }
-                                        .addOnCompleteListener { imageProxy.close() }
-                                } else {
-                                    imageProxy.close()
-                                }
-                            }
                             runCatching {
+                                val cameraProvider = cameraProviderFuture.get()
+                                boundProvider = cameraProvider
+                                val preview = Preview.Builder().build().also {
+                                    it.surfaceProvider = previewView.surfaceProvider
+                                }
+                                val analysis = ImageAnalysis.Builder()
+                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                    .build()
+                                analysis.setAnalyzer(executor) { imageProxy ->
+                                    val mediaImage = imageProxy.image
+                                    if (mediaImage != null && !handled) {
+                                        val input = InputImage.fromMediaImage(
+                                            mediaImage,
+                                            imageProxy.imageInfo.rotationDegrees,
+                                        )
+                                        scanner.process(input)
+                                            .addOnSuccessListener { barcodes ->
+                                                val raw = barcodes.firstOrNull()?.rawValue
+                                                if (!raw.isNullOrBlank() && !handled) {
+                                                    handled = true
+                                                    runCatching { cameraProvider.unbindAll() }
+                                                    onScanned(raw)
+                                                }
+                                            }
+                                            .addOnCompleteListener { imageProxy.close() }
+                                    } else {
+                                        imageProxy.close()
+                                    }
+                                }
                                 cameraProvider.unbindAll()
                                 cameraProvider.bindToLifecycle(
                                     lifecycleOwner,
@@ -127,6 +150,8 @@ fun QrScannerSheet(
                                     preview,
                                     analysis,
                                 )
+                            }.onFailure { err ->
+                                cameraError = err.localizedMessage ?: "تعذر تشغيل الكاميرا"
                             }
                         }, ContextCompat.getMainExecutor(ctx))
                         previewView

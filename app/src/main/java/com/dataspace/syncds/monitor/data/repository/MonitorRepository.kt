@@ -140,29 +140,41 @@ class MonitorRepository @Inject constructor(
         pinnedFingerprint: String? = null,
     ): ServerProfileEntity {
         val cleanUrl = SyncDsApiFactory.normalizeBaseUrl(baseUrl)
+        var capturedCertFp = pinnedFingerprint
+
+        suspend fun callPair(url: String, fp: String?): Pair<String, com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto> {
+            return try {
+                val api = apiFactory.create(baseUrl = url, apiKeyOverride = "", pinnedFingerprintOverride = fp)
+                url to api.postMonitorPair(MonitorPairRequestDto(pin = pin))
+            } catch (certEx: com.dataspace.syncds.monitor.core.network.UntrustedServerCertException) {
+                if (fp != null) throw certEx
+                // During 6-digit PIN pairing, temporarily accept the leaf TLS cert and verify it against the returned bundle.
+                val leafFp = certEx.sha256Fingerprint
+                val pinnedApi = apiFactory.create(baseUrl = url, apiKeyOverride = "", pinnedFingerprintOverride = leafFp)
+                val resp = pinnedApi.postMonitorPair(MonitorPairRequestDto(pin = pin))
+                if (resp.tlsCertSha256.isNotBlank() &&
+                    SecureServerVault.normalizeFingerprint(resp.tlsCertSha256) != SecureServerVault.normalizeFingerprint(leafFp)
+                ) {
+                    throw certEx
+                }
+                capturedCertFp = leafFp
+                url to resp
+            }
+        }
+
         val (resolvedUrl, pairResp) = try {
-            val api = apiFactory.create(
-                baseUrl = cleanUrl,
-                apiKeyOverride = "",
-                pinnedFingerprintOverride = pinnedFingerprint,
-            )
-            cleanUrl to api.postMonitorPair(MonitorPairRequestDto(pin = pin))
+            callPair(cleanUrl, pinnedFingerprint)
         } catch (ex: java.io.IOException) {
             if (cleanUrl.startsWith("http://")) {
                 val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
-                val httpsApi = apiFactory.create(
-                    baseUrl = httpsUrl,
-                    apiKeyOverride = "",
-                    pinnedFingerprintOverride = pinnedFingerprint,
-                )
-                httpsUrl to httpsApi.postMonitorPair(MonitorPairRequestDto(pin = pin))
+                callPair(httpsUrl, pinnedFingerprint)
             } else {
                 throw ex
             }
         }
         val targetUrl = pairResp.lanUrl.ifBlank { resolvedUrl }
         val targetFallback = pairResp.wanUrl.ifBlank { fallbackUrl }
-        val targetCert = pairResp.tlsCertSha256.ifBlank { pinnedFingerprint.orEmpty() }.ifBlank { null }
+        val targetCert = pairResp.tlsCertSha256.ifBlank { capturedCertFp.orEmpty() }.ifBlank { null }
         return testAndSaveServer(
             name = name.ifBlank { pairResp.deviceName },
             baseUrl = targetUrl,
