@@ -113,3 +113,44 @@ data class ShareLinkResponseDto(
     val url: String = "",
     val expiresAt: String = "",
 )
+
+@Serializable
+data class TunnelStatusDto(
+    val enabled: Boolean = false,
+    val active: Boolean = false,
+    val wanUrl: String = "",
+    val provider: String = "",
+    val lastError: String = "",
+)
+
+@Serializable
+data class ShieldIncidentDto(
+    val id: String = "",
+    val folderID: String = "",
+    val reason: String = "",
+    val triggerPath: String = "",
+    val triggeredAt: String = "",
+    val resolved: Boolean = false,
+)
+
+@Serializable
+data class ShieldStatusDto(
+    val enabled: Boolean = true,
+    val quarantinedFolders: List<String> = emptyList(),
+    val incidents: List<ShieldIncidentDto> = emptyList(),
+)
+
+@Serializable
+data class PairJoinRequestDto(
+    val pin: String,
+    val hostHint: String = "",
+)
+
+@Serializable
+data class AddFolderRequestDto(
+    val id: String,
+    val label: String,
+    val path: String,
+    val type: String = "sendreceive",
+)
+

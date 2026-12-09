@@ -36,6 +36,7 @@ data class MainUiState(
     val error: String? = null,
     val statusMessage: String? = null,
     val updateInfo: AppUpdateInfo? = null,
+    val updateDismissed: Boolean = false,
     val updateProgress: Float? = null,
     val browsingFolderId: String? = null,
     val browsingPrefix: String = "",
@@ -58,6 +59,7 @@ class MonitorViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val activePath: StateFlow<PathKind?> = repository.activePath
+    val lastLatencyMs: StateFlow<Long?> = repository.lastLatencyMs
     val themeMode: StateFlow<ThemeMode> = vault.themeMode
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -78,6 +80,13 @@ class MonitorViewModel @Inject constructor(
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
             connectivityManager?.registerNetworkCallback(req, networkCallback)
+        }
+        viewModelScope.launch {
+            runCatching { updater.checkLatestUpdate() }.onSuccess { info ->
+                if (info != null) {
+                    _uiState.update { it.copy(updateInfo = info) }
+                }
+            }
         }
         viewModelScope.launch {
             activeServer.collectLatest { srv ->
@@ -179,15 +188,63 @@ class MonitorViewModel @Inject constructor(
         }
     }
 
-    fun createShareLink(folderId: String, relativePath: String, onLink: (String) -> Unit) {
+    fun createShareLink(folderId: String, relativePath: String, password: String = "", onLink: (String) -> Unit) {
         viewModelScope.launch {
-            runCatching { repository.createShareLink(folderId, relativePath) }
+            runCatching { repository.createShareLink(folderId, relativePath, password) }
                 .onSuccess { url ->
                     onLink(url)
                     _uiState.update { it.copy(statusMessage = "تم إنشاء ونسخ رابط المشاركة") }
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
         }
+    }
+
+    fun switchPath(kind: PathKind) {
+        viewModelScope.launch {
+            if (repository.switchPath(kind)) {
+                refresh()
+            } else {
+                _uiState.update { it.copy(error = "المسار المطلوب غير مهيأ لهذا الخادم") }
+            }
+        }
+    }
+
+    fun requestUrgentSync(deviceId: String) {
+        viewModelScope.launch {
+            runCatching { repository.requestUrgentDeviceSync(deviceId) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تم إرسال طلب مزامنة عاجلة") }; refresh() }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun pairRemoteDevice(pin: String, hostHint: String = "") {
+        viewModelScope.launch {
+            runCatching { repository.pairRemoteDevice(pin, hostHint) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تم اقتران الجهاز بنجاح") }; refresh() }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun addRemoteFolder(id: String, label: String, path: String) {
+        viewModelScope.launch {
+            runCatching { repository.addRemoteFolder(id, label, path) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تمت إضافة المجلد بنجاح") }; refresh() }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun restoreQuarantinedFolder(folderId: String) {
+        viewModelScope.launch {
+            runCatching { repository.restoreQuarantinedFolder(folderId) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تمت استعادة المجلد من اللقطات") }; refresh() }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun dismissUpdateBanner() = _uiState.update { it.copy(updateDismissed = true) }
+
+    fun openUpdateInBrowser() {
+        updater.openReleaseInBrowser(_uiState.value.updateInfo?.releasePageUrl.orEmpty())
     }
 
     fun setActiveServer(id: String) = viewModelScope.launch { repository.setActiveServer(id) }

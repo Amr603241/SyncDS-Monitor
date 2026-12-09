@@ -16,10 +16,31 @@ class AppUpdaterTest {
 
     @Test
     fun `semver comparison detects newer releases accurately`() {
-        assertTrue(AppUpdater.isNewerVersion("v2.0.0", "1.2.4"))
+        assertTrue(AppUpdater.isNewerVersion("v2.3.0", "2.2.0"))
         assertTrue(AppUpdater.isNewerVersion("v2.0.1", "2.0.0"))
-        assertFalse(AppUpdater.isNewerVersion("v2.0.0", "2.0.0"))
-        assertFalse(AppUpdater.isNewerVersion("v1.2.4", "2.0.0"))
+        assertFalse(AppUpdater.isNewerVersion("v2.3.0", "2.3.0"))
+        assertFalse(AppUpdater.isNewerVersion("v1.2.4", "2.3.0"))
+    }
+
+    @Test
+    fun `isValidApkFile checks ZIP magic bytes and minimum size`() {
+        val dir = kotlin.io.path.createTempDirectory("apktest").toFile()
+        try {
+            val bad = java.io.File(dir, "bad.apk").apply { writeBytes(ByteArray(128) { 0x00 }) }
+            assertFalse(AppUpdater.isValidApkFile(bad, minBytes = 64))
+
+            val good = java.io.File(dir, "good.apk").apply {
+                val bytes = ByteArray(128) { 0x11 }
+                bytes[0] = 0x50
+                bytes[1] = 0x4B
+                bytes[2] = 0x03
+                bytes[3] = 0x04
+                writeBytes(bytes)
+            }
+            assertTrue(AppUpdater.isValidApkFile(good, minBytes = 64))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

@@ -48,6 +48,7 @@ fun SettingsScreen(
     onAddServer: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onOpenUpdateBrowser: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
 ) {
     LazyColumn(
@@ -127,12 +128,23 @@ fun SettingsScreen(
                 }
                 if (updateInfo != null) {
                     Text("إصدار جديد متاح: v${updateInfo.latestVersion}")
-                    Button(
-                        onClick = onInstallUpdate,
-                        enabled = updateProgress == null,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("تنزيل وتثبيت التحديث")
+                        Button(
+                            onClick = onInstallUpdate,
+                            enabled = updateProgress == null,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("تنزيل وتثبيت")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenUpdateBrowser,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("صفحة الإصدار")
+                        }
                     }
                 } else {
                     OutlinedButton(

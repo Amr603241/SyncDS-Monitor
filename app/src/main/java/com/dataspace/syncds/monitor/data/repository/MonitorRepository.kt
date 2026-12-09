@@ -8,9 +8,12 @@ import com.dataspace.syncds.monitor.core.network.UntrustedServerCertException
 import com.dataspace.syncds.monitor.core.security.VaultStorage
 import com.dataspace.syncds.monitor.data.local.ServerProfileDao
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
+import com.dataspace.syncds.monitor.data.remote.AddFolderRequestDto
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
+import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
+import com.dataspace.syncds.monitor.data.remote.ShieldStatusDto
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -52,12 +55,15 @@ data class DashboardSnapshot(
     val healthStatus: String,
     val summary: String,
     val pathKind: PathKind?,
+    val latencyMs: Long?,
+    val hasWanFallback: Boolean,
     val connectedDevices: Int,
     val totalDevices: Int,
     val syncingFolders: Int,
     val totalFolders: Int,
     val inBytesTotal: Long,
     val outBytesTotal: Long,
+    val shield: ShieldStatusDto = ShieldStatusDto(),
     val devices: List<DeviceItem>,
     val folders: List<FolderItem>,
 )
@@ -70,6 +76,12 @@ class MonitorRepository @Inject constructor(
     private val resolver: ConnectionResolver,
 ) {
     val activePath: StateFlow<PathKind?> = resolver.activePath
+    val lastLatencyMs: StateFlow<Long?> = resolver.lastLatencyMs
+
+    suspend fun switchPath(kind: PathKind): Boolean {
+        val srv = serverDao.getActive() ?: return false
+        return resolver.preferPath(srv.id, kind, srv.lanUrl, srv.wanUrl)
+    }
 
     fun observeServers(): Flow<List<ServerProfileEntity>> = serverDao.observeAll()
     fun observeActiveServer(): Flow<ServerProfileEntity?> = serverDao.observeActive()
@@ -216,11 +228,26 @@ class MonitorRepository @Inject constructor(
             val connDef = async { execute(srv) { it.getConnections() } }
             val cfgDef = async { execute(srv) { it.getConfig() } }
             val healthDef = async { runCatching { execute(srv) { it.getHealthDiagnostics() } }.getOrNull() }
+            val shieldDef = async { runCatching { execute(srv) { it.getSecurityShield() } }.getOrNull() }
 
             val status = statusDef.await()
             val conns = connDef.await()
             val cfg = cfgDef.await()
             val health = healthDef.await()
+            val shield = shieldDef.await() ?: ShieldStatusDto()
+
+            // Silently sync latest WAN tunnel URL when connected over LAN so away-from-home failover stays fresh.
+            var currentWan = srv.wanUrl
+            if (activePath.value == PathKind.LAN) {
+                val refreshedWan = runCatching {
+                    val tWan = InviteCodec.sanitizeUrl(execute(srv) { it.getTunnelStatus() }.wanUrl)
+                    tWan.ifBlank { InviteCodec.sanitizeUrl(execute(srv) { it.getMonitorQr() }.wanUrl) }
+                }.getOrDefault("")
+                if (refreshedWan.isNotBlank() && refreshedWan != srv.wanUrl) {
+                    currentWan = refreshedWan
+                    serverDao.upsert(srv.copy(wanUrl = refreshedWan))
+                }
+            }
 
             val devices = cfg.devices
                 .filter { it.deviceID != status.myID }
@@ -268,12 +295,15 @@ class MonitorRepository @Inject constructor(
                 healthStatus = health?.status ?: "healthy",
                 summary = health?.summary ?: "",
                 pathKind = activePath.value,
+                latencyMs = lastLatencyMs.value,
+                hasWanFallback = currentWan.isNotBlank(),
                 connectedDevices = devices.count { it.connected },
                 totalDevices = devices.size,
                 syncingFolders = folderStatuses.count { it.state == "syncing" || it.needFiles > 0 },
                 totalFolders = folderStatuses.size,
                 inBytesTotal = conns.total.inBytesTotal,
                 outBytesTotal = conns.total.outBytesTotal,
+                shield = shield,
                 devices = devices,
                 folders = folderStatuses,
             )
@@ -314,12 +344,30 @@ class MonitorRepository @Inject constructor(
         }
     }
 
-    suspend fun createShareLink(folderId: String, relativePath: String): String = withActiveServer { srv ->
-        val res = execute(srv) { it.createShareLink(ShareLinkRequestDto(folder = folderId, path = relativePath)) }
+    suspend fun createShareLink(folderId: String, relativePath: String, password: String = "", ttlMinutes: Int = 60): String = withActiveServer { srv ->
+        val res = execute(srv) {
+            it.createShareLink(ShareLinkRequestDto(folder = folderId, path = relativePath, ttlMinutes = ttlMinutes, password = password))
+        }
         val base = (if (activePath.value == PathKind.WAN && srv.wanUrl.isNotBlank()) srv.wanUrl else srv.lanUrl)
             .ifBlank { srv.wanUrl }
             .trimEnd('/')
         if (res.url.startsWith("http")) res.url else "$base${res.url}"
+    }
+
+    suspend fun requestUrgentDeviceSync(deviceId: String) = withActiveServer { srv ->
+        execute(srv) { it.postUrgentDeviceSync(mapOf("device" to deviceId)) }
+    }
+
+    suspend fun pairRemoteDevice(pin: String, hostHint: String = "") = withActiveServer { srv ->
+        execute(srv) { it.postPairJoin(PairJoinRequestDto(pin = pin, hostHint = hostHint)) }
+    }
+
+    suspend fun addRemoteFolder(id: String, label: String, path: String) = withActiveServer { srv ->
+        execute(srv) { it.postAddFolder(AddFolderRequestDto(id = id, label = label, path = path)) }
+    }
+
+    suspend fun restoreQuarantinedFolder(folderId: String) = withActiveServer { srv ->
+        execute(srv) { it.postSecurityShieldRestore(mapOf("folderID" to folderId)) }
     }
 
     private suspend fun <T> withActiveServer(block: suspend (ServerProfileEntity) -> T): T {

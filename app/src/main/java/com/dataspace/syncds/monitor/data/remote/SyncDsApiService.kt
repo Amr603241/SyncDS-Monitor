@@ -63,4 +63,25 @@ interface SyncDsApiService {
 
     @POST("rest/syncds/share/link")
     suspend fun createShareLink(@Body body: ShareLinkRequestDto): ShareLinkResponseDto
+
+    @GET("rest/syncds/tunnel/status")
+    suspend fun getTunnelStatus(): TunnelStatusDto
+
+    @GET("rest/syncds/monitor/qr")
+    suspend fun getMonitorQr(): MonitorPairResponseDto
+
+    @GET("rest/syncds/security/shield")
+    suspend fun getSecurityShield(): ShieldStatusDto
+
+    @POST("rest/syncds/security/shield/restore")
+    suspend fun postSecurityShieldRestore(@Body body: Map<String, String>)
+
+    @POST("rest/syncds/pair/join")
+    suspend fun postPairJoin(@Body body: PairJoinRequestDto)
+
+    @POST("rest/config/folders")
+    suspend fun postAddFolder(@Body body: AddFolderRequestDto)
+
+    @POST("rest/syncds/devices/upgrade-link")
+    suspend fun postUrgentDeviceSync(@Body body: Map<String, String>)
 }

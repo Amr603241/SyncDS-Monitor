@@ -6,17 +6,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,8 +41,14 @@ import com.dataspace.syncds.monitor.ui.screens.MainUiState
 fun DashboardScreen(
     state: MainUiState,
     activePath: PathKind?,
+    latencyMs: Long?,
     onRefresh: () -> Unit,
     onRunDoctor: () -> Unit,
+    onSwitchPath: (PathKind) -> Unit,
+    onRestoreQuarantined: (String) -> Unit,
+    onInstallUpdate: () -> Unit,
+    onOpenUpdateBrowser: () -> Unit,
+    onDismissUpdate: () -> Unit,
 ) {
     val snap = state.snapshot
     LazyColumn(
@@ -44,6 +56,70 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (state.updateInfo != null && !state.updateDismissed) {
+            item {
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "يتوفر تحديث جديد v${state.updateInfo.latestVersion}",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        TextButton(onClick = onDismissUpdate) { Text("إغلاق") }
+                    }
+                    if (state.updateProgress != null) {
+                        LinearProgressIndicator(progress = { state.updateProgress }, modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onInstallUpdate,
+                            enabled = state.updateProgress == null,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("تنزيل وتثبيت")
+                        }
+                        OutlinedButton(onClick = onOpenUpdateBrowser, modifier = Modifier.weight(1f)) {
+                            Text("صفحة الإصدار")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (snap != null && snap.shield.quarantinedFolders.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "تنبيه حارس الفدية: تم عزل ${snap.shield.quarantinedFolders.size} مجلد",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        snap.shield.quarantinedFolders.forEach { folderId ->
+                            Button(
+                                onClick = { onRestoreQuarantined(folderId) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("استعادة فورية للمجلد: $folderId")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             SectionCard {
                 Row(
@@ -72,12 +148,24 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                             )
                         }
+                        val msText = latencyMs?.let { " · ${it}ms" } ?: ""
                         val (label, bg, fg) = when (activePath) {
-                            PathKind.LAN -> Triple("متصل محلياً LAN", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                            PathKind.WAN -> Triple("متصل عن بُعد WAN", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-                            null -> Triple("بانتظار الاتصال", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                            PathKind.LAN -> Triple("LAN مباشر$msText", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                            PathKind.WAN -> Triple("نفق WAN$msText", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                            null -> Triple("إعادة اتصال", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                         }
                         StatusPill(text = label, containerColor = bg, contentColor = fg)
+                    }
+                }
+
+                if (snap?.hasWanFallback == true && activePath != null) {
+                    val nextPath = if (activePath == PathKind.LAN) PathKind.WAN else PathKind.LAN
+                    OutlinedButton(
+                        onClick = { onSwitchPath(nextPath) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = null)
+                        Text(if (nextPath == PathKind.WAN) " التبديل إلى نفق WAN" else " التبديل إلى LAN مباشر")
                     }
                 }
 
@@ -95,7 +183,7 @@ fun DashboardScreen(
                 ) {
                     Button(onClick = onRunDoctor, enabled = !state.loading, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.HealthAndSafety, contentDescription = null)
-                        Text(" طبيب الاتصال")
+                        Text(" إصلاح الكل")
                     }
                     OutlinedButton(onClick = onRefresh, enabled = !state.loading, modifier = Modifier.weight(1f)) {
                         if (state.loading) {
@@ -148,11 +236,20 @@ fun DashboardScreen(
 
             item {
                 SectionCard {
-                    Text(
-                        text = "حجم البيانات المتبادلة",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("حارس الفدية", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            LiveStatusDot(state = if (snap.shield.quarantinedFolders.isEmpty()) DotState.HEALTHY else DotState.WARN)
+                            Text(if (snap.shield.quarantinedFolders.isEmpty()) "آمن" else "تنبيه", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

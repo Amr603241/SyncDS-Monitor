@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
             val activeServer by vm.activeServer.collectAsState()
             val servers by vm.servers.collectAsState()
             val activePath by vm.activePath.collectAsState()
+            val latencyMs by vm.lastLatencyMs.collectAsState()
             val uiState by vm.uiState.collectAsState()
             val context = LocalContext.current
             var addingServer by rememberSaveable { mutableStateOf(false) }
@@ -145,12 +146,20 @@ class MainActivity : ComponentActivity() {
                                 0 -> DashboardScreen(
                                     state = uiState,
                                     activePath = activePath,
+                                    latencyMs = latencyMs,
                                     onRefresh = vm::refresh,
                                     onRunDoctor = vm::runDoctor,
+                                    onSwitchPath = vm::switchPath,
+                                    onRestoreQuarantined = vm::restoreQuarantinedFolder,
+                                    onInstallUpdate = vm::downloadAndInstallUpdate,
+                                    onOpenUpdateBrowser = vm::openUpdateInBrowser,
+                                    onDismissUpdate = vm::dismissUpdateBanner,
                                 )
                                 1 -> DevicesScreen(
                                     devices = uiState.snapshot?.devices.orEmpty(),
                                     onTogglePause = vm::toggleDevicePause,
+                                    onUrgentSync = vm::requestUrgentSync,
+                                    onPairRemoteDevice = vm::pairRemoteDevice,
                                 )
                                 2 -> FoldersScreen(
                                     folders = uiState.snapshot?.folders.orEmpty(),
@@ -160,6 +169,7 @@ class MainActivity : ComponentActivity() {
                                     browseBusy = uiState.browseBusy,
                                     onRescan = vm::rescanFolder,
                                     onTogglePause = vm::toggleFolderPause,
+                                    onAddFolder = vm::addRemoteFolder,
                                     onBrowse = vm::openFolderBrowser,
                                     onCloseBrowser = vm::closeFolderBrowser,
                                     onDownloadFile = { fId, path -> vm.downloadAndOpenFile(context, fId, path) },
@@ -176,6 +186,7 @@ class MainActivity : ComponentActivity() {
                                     onAddServer = { addingServer = true },
                                     onCheckUpdates = vm::checkForUpdates,
                                     onInstallUpdate = vm::downloadAndInstallUpdate,
+                                    onOpenUpdateBrowser = vm::openUpdateInBrowser,
                                     onThemeChange = vm::setThemeMode,
                                 )
                             }

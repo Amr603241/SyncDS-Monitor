@@ -101,6 +101,19 @@ class ConnectionResolver @Inject constructor(
     private val preferredUrlByServer = ConcurrentHashMap<String, String>()
     private val _activePath = MutableStateFlow<PathKind?>(null)
     val activePath: StateFlow<PathKind?> = _activePath.asStateFlow()
+    private val _lastLatencyMs = MutableStateFlow<Long?>(null)
+    val lastLatencyMs: StateFlow<Long?> = _lastLatencyMs.asStateFlow()
+
+    fun preferPath(serverId: String, kind: PathKind, lanUrl: String, wanUrl: String): Boolean {
+        val target = when (kind) {
+            PathKind.LAN -> InviteCodec.sanitizeUrl(lanUrl)
+            PathKind.WAN -> InviteCodec.sanitizeUrl(wanUrl)
+        }
+        if (target.isBlank()) return false
+        preferredUrlByServer[serverId] = target
+        _activePath.value = kind
+        return true
+    }
 
     fun buildService(
         baseUrl: String,
@@ -166,7 +179,9 @@ class ConnectionResolver @Inject constructor(
         }
         if (candidates.size == 1) {
             val (url, timeout) = candidates.first()
+            val t0 = System.currentTimeMillis()
             val value = tryWithHttpsUpgrade(url, apiKey, pinnedFingerprint, timeout, block)
+            _lastLatencyMs.value = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
             val kind = if (InviteCodec.isLanUrl(url)) PathKind.LAN else PathKind.WAN
             serverId?.let { preferredUrlByServer[it] = url }
             _activePath.value = kind
@@ -226,7 +241,9 @@ class ConnectionResolver @Inject constructor(
             try {
                 val timeout = if (InviteCodec.isLanUrl(preferred)) 3500L else 5000L
                 val svc = buildService(preferred, apiKey, certFp, timeout)
+                val t0 = System.currentTimeMillis()
                 val res = block(svc)
+                _lastLatencyMs.value = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                 _activePath.value = if (InviteCodec.isLanUrl(preferred)) PathKind.LAN else PathKind.WAN
                 return res
             } catch (_: IOException) {

@@ -63,6 +63,14 @@ fun ConnectScreen(
     var showManual by remember { mutableStateOf(false) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    var detectedClipInvite by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val raw = runCatching { clipboard.getText()?.text }.getOrNull()?.trim()
+        if (!raw.isNullOrBlank() && (raw.startsWith("STINV1:", ignoreCase = true) || raw.startsWith("syncds://pair", ignoreCase = true))) {
+            detectedClipInvite = raw
+        }
+    }
 
     LaunchedEffect(initialInvite) {
         if (!initialInvite.isNullOrBlank()) {
@@ -88,6 +96,23 @@ fun ConnectScreen(
             text = "ربط خادم Sync DS",
             style = MaterialTheme.typography.headlineSmall,
         )
+
+        if (!detectedClipInvite.isNullOrBlank()) {
+            SectionCard {
+                Text("تم اكتشاف دعوة جاهزة في الحافظة", style = MaterialTheme.typography.titleSmall)
+                Button(
+                    onClick = {
+                        val inv = detectedClipInvite.orEmpty()
+                        detectedClipInvite = null
+                        viewModel.applyInvitePayload(inv)
+                    },
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("اضغط للربط الآن")
+                }
+            }
+        }
 
         // Action 1 & 2: Scan QR + Paste STINV1 Invite
         SectionCard {

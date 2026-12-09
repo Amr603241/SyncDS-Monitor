@@ -124,8 +124,19 @@ class AppUpdater private constructor(
         if (!tmpFile.renameTo(finalFile)) {
             throw IOException("Failed to finalize downloaded APK")
         }
+        if (!isValidApkFile(finalFile, minBytes = 64_000L)) {
+            finalFile.delete()
+            throw IOException("حزمة التحديث غير صالحة أو غير مكتملة")
+        }
         onProgress(1f)
         finalFile
+    }
+
+    fun openReleaseInBrowser(releasePageUrl: String) {
+        val ctx = requireNotNull(context) { "Android Context required to open browser" }
+        val url = releasePageUrl.ifBlank { "https://github.com/Amr603241/SyncDS-Monitor/releases/latest" }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(intent)
     }
 
     fun canInstallPackages(): Boolean =
@@ -160,6 +171,18 @@ class AppUpdater private constructor(
         const val RELEASES_LATEST_URL = "https://api.github.com/repos/Amr603241/SyncDS-Monitor/releases/latest"
 
         fun forTest(json: Json): AppUpdater = AppUpdater(context = null, json = json, testOnly = true)
+
+        fun isValidApkFile(file: File, minBytes: Long = 64_000L): Boolean {
+            if (!file.exists() || file.length() < minBytes) return false
+            return runCatching {
+                file.inputStream().use { input ->
+                    val hdr = ByteArray(4)
+                    val read = input.read(hdr)
+                    read == 4 && hdr[0] == 0x50.toByte() && hdr[1] == 0x4B.toByte() &&
+                        hdr[2] == 0x03.toByte() && hdr[3] == 0x04.toByte()
+                }
+            }.getOrDefault(false)
+        }
 
         fun isNewerVersion(latestTag: String, currentVersion: String): Boolean {
             val latest = parseParts(latestTag)
