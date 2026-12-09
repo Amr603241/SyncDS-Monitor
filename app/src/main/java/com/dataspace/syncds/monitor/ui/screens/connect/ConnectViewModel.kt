@@ -28,6 +28,7 @@ data class ConnectUiState(
     val pin: String = "",
     val lanUrl: String = "",
     val wanUrl: String = "",
+    val wanUrls: List<String> = emptyList(),
     val apiKey: String = "",
     val serverName: String = "",
     val macAddress: String = "",
@@ -90,6 +91,7 @@ class ConnectViewModel @Inject constructor(
             it.copy(
                 lanUrl = parsed.lanUrl,
                 wanUrl = parsed.wanUrl,
+                wanUrls = parsed.wanUrls,
                 apiKey = parsed.apiKey,
                 serverName = parsed.name,
                 macAddress = parsed.macAddress,
@@ -163,6 +165,7 @@ class ConnectViewModel @Inject constructor(
                     wanUrl = state.wanUrl,
                     apiKey = state.apiKey,
                     macAddress = state.macAddress,
+                    extraWanUrls = state.wanUrls,
                     pinnedFingerprint = pinnedFingerprint,
                 )
                 _uiState.update { it.copy(busy = false, connected = true) }

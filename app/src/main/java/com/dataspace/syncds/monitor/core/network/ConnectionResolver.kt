@@ -226,7 +226,7 @@ class ConnectionResolver private constructor(
     }
 
     /**
-     * Races LAN (3.5s connect timeout) and WAN (5s connect timeout) concurrently,
+     * Races LAN (3.5s connect timeout) and Multi-WAN fallback chain (5s connect timeout) concurrently,
      * probing both http:// and https:// in parallel for LAN endpoints.
      */
     suspend fun <T> raceConnect(
@@ -235,14 +235,18 @@ class ConnectionResolver private constructor(
         apiKey: String?,
         pinnedFingerprint: String?,
         serverId: String? = null,
+        extraWanUrls: List<String> = emptyList(),
         block: suspend (SyncDsApiService, String) -> T,
     ): EndpointResult<T> {
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
-        val cleanWan = InviteCodec.sanitizeUrl(wanUrl).takeIf { it != cleanLan }.orEmpty()
+        val cleanWans = (listOf(wanUrl) + extraWanUrls)
+            .mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }
+            .filter { it != cleanLan }
+            .distinct()
         val cellularOnly = isCellularOnly()
         val candidates = buildList {
             if (!cellularOnly && cleanLan.isNotBlank()) add(cleanLan to 3500L)
-            if (cleanWan.isNotBlank()) add(cleanWan to 5000L)
+            cleanWans.forEach { add(it to 5000L) }
             if (isEmpty() && cleanLan.isNotBlank()) add(cleanLan to 3500L)
         }
         if (candidates.isEmpty()) {
@@ -300,13 +304,17 @@ class ConnectionResolver private constructor(
         serverId: String,
         lanUrl: String,
         wanUrl: String,
+        extraWanUrls: List<String> = emptyList(),
         savedLanKey: String = "",
         block: suspend (SyncDsApiService) -> T,
     ): T {
         val apiKey = vault.getApiKey(serverId).orEmpty()
         val certFp = vault.getCertFingerprint(serverId)
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
-        val cleanWan = InviteCodec.sanitizeUrl(wanUrl)
+        val cleanWans = (listOf(wanUrl) + extraWanUrls)
+            .mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }
+            .distinct()
+        val cleanWan = cleanWans.firstOrNull().orEmpty()
 
         val smartPreferred = when {
             isCellularOnly() && cleanWan.isNotBlank() -> cleanWan
@@ -324,7 +332,7 @@ class ConnectionResolver private constructor(
                 _activePath.value = if (InviteCodec.isLanUrl(smartPreferred)) PathKind.LAN else PathKind.WAN
                 return res
             } catch (_: IOException) {
-                // Fall through to parallel race across both LAN and WAN.
+                // Fall through to parallel race across LAN and Multi-WAN chain.
             }
         }
 
@@ -334,6 +342,7 @@ class ConnectionResolver private constructor(
             apiKey = apiKey,
             pinnedFingerprint = certFp,
             serverId = serverId,
+            extraWanUrls = cleanWans.drop(1),
             block = { svc, _ -> block(svc) },
         ).value
     }

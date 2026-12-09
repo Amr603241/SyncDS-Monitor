@@ -12,6 +12,7 @@ data class MonitorPairRequestDto(
 data class MonitorPairResponseDto(
     val lanUrl: String = "",
     val wanUrl: String = "",
+    val wanUrls: List<String> = emptyList(),
     val apiKey: String = "",
     val tlsCertSha256: String = "",
     val deviceName: String = "",
@@ -120,9 +121,19 @@ data class TunnelStatusDto(
     val enabled: Boolean = false,
     val active: Boolean = false,
     val installing: Boolean = false,
+    val autoStartTunnel: Boolean = false,
+    val hasToken: Boolean = false,
     val wanUrl: String = "",
+    val wanUrls: List<String> = emptyList(),
     val provider: String = "",
     val lastError: String = "",
+)
+
+@Serializable
+data class TunnelStartRequestDto(
+    val tunnelToken: String = "",
+    val namedWanUrl: String = "",
+    val autoStart: Boolean = true,
 )
 
 @Serializable

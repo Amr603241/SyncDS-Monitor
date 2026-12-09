@@ -198,6 +198,7 @@ class MainActivity : ComponentActivity() {
                                     onSelectServer = vm::setActiveServer,
                                     onRefreshServer = vm::refreshServerEndpoints,
                                     onSaveWanUrl = vm::updateWanUrl,
+                                    onConfigurePersistentTunnel = { tok, url -> vm.toggleTunnel(true, tok, url) },
                                     onDeleteServer = vm::deleteServer,
                                     onAddServer = { addingServer = true },
                                     onRestartPcService = { vm.sendGlobalCommand("restart_pc_service") },

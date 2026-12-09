@@ -110,13 +110,26 @@ class MonitorViewModel @Inject constructor(
 
     fun clearMessage() = _uiState.update { it.copy(statusMessage = null, error = null) }
 
+    private fun formatConnectionError(err: Throwable): String {
+        val srv = activeServer.value
+        val msg = err.localizedMessage.orEmpty()
+        val hasTemporaryTunnel = srv?.allWanUrls()?.any { it.contains("trycloudflare.com", ignoreCase = true) } == true
+        return when {
+            err is retrofit2.HttpException && (err.code() == 530 || err.code() == 404) && hasTemporaryTunnel ->
+                "انتهت صلاحية رابط النفق المؤقت (trycloudflare) أو أن النفق متوقف على الحاسوب. فعّل النفق الدائم أو EasyTier."
+            msg.contains("Unable to resolve host", ignoreCase = true) && hasTemporaryTunnel ->
+                "تعذر حل عنوان النفق المؤقت. شغّل النفق الدائم على الحاسوب أو أدخل عنوان EasyTier/Tailscale في الإعدادات."
+            else -> msg.ifBlank { "تعذر الاتصال بالخادم" }
+        }
+    }
+
     fun refresh() {
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
             runCatching { repository.fetchDashboard() }
                 .onSuccess { snap -> _uiState.update { it.copy(loading = false, snapshot = snap) } }
                 .onFailure { err ->
-                    _uiState.update { it.copy(loading = false, error = err.localizedMessage ?: "تعذر التحديث") }
+                    _uiState.update { it.copy(loading = false, error = formatConnectionError(err)) }
                 }
         }
     }
@@ -299,9 +312,9 @@ class MonitorViewModel @Inject constructor(
         updater.openReleaseInBrowser(_uiState.value.updateInfo?.releasePageUrl.orEmpty())
     }
 
-    fun toggleTunnel(enable: Boolean) {
+    fun toggleTunnel(enable: Boolean, tunnelToken: String = "", namedWanUrl: String = "") {
         viewModelScope.launch {
-            runCatching { repository.toggleTunnel(enable) }
+            runCatching { repository.toggleTunnel(enable, tunnelToken, namedWanUrl) }
                 .onSuccess { st ->
                     val msg = when {
                         st.active && st.wanUrl.isNotBlank() -> "تم تشغيل النفق: ${st.wanUrl}"

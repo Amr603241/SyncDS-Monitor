@@ -15,6 +15,7 @@ import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShieldStatusDto
 import com.dataspace.syncds.monitor.data.remote.SyncDsCommandRequestDto
+import com.dataspace.syncds.monitor.data.remote.TunnelStartRequestDto
 import com.dataspace.syncds.monitor.data.remote.TunnelStatusDto
 import com.dataspace.syncds.monitor.data.remote.VirtualFileOpRequestDto
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -97,10 +98,19 @@ class MonitorRepository @Inject constructor(
         serverDao.setActive(id)
     }
 
-    suspend fun updateWanUrl(serverId: String, newWanUrl: String) {
+    suspend fun updateWanUrl(serverId: String, newWanUrlsRaw: String) {
         val existing = serverDao.getById(serverId) ?: return
-        val cleanWan = if (newWanUrl.isBlank()) "" else InviteCodec.sanitizeUrl(newWanUrl)
-        serverDao.upsert(existing.copy(wanUrl = cleanWan))
+        val list = newWanUrlsRaw.split(",")
+            .mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }
+            .distinct()
+        val primary = list.firstOrNull().orEmpty()
+        serverDao.upsert(
+            existing.copy(
+                wanUrl = primary,
+                wanUrls = list.joinToString(","),
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 
     suspend fun deleteServer(serverId: String) {
@@ -121,15 +131,20 @@ class MonitorRepository @Inject constructor(
         wanUrl: String,
         apiKey: String,
         macAddress: String = "",
+        extraWanUrls: List<String> = emptyList(),
         pinnedFingerprint: String? = null,
     ): ServerProfileEntity {
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
         val cleanWan = InviteCodec.sanitizeUrl(wanUrl)
+        val allWans = (listOf(cleanWan) + extraWanUrls)
+            .mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }
+            .distinct()
         val result = resolver.raceConnect(
             lanUrl = cleanLan,
-            wanUrl = cleanWan,
+            wanUrl = allWans.firstOrNull().orEmpty(),
             apiKey = apiKey,
             pinnedFingerprint = pinnedFingerprint,
+            extraWanUrls = allWans.drop(1),
             block = { svc, _ -> svc.getSystemStatus() },
         )
 
@@ -139,15 +154,18 @@ class MonitorRepository @Inject constructor(
             vault.saveCertFingerprint(id, pinnedFingerprint)
         }
         val finalLan = cleanLan.ifBlank { if (InviteCodec.isLanUrl(result.url)) result.url else "" }
-        val finalWan = cleanWan.ifBlank { if (!InviteCodec.isLanUrl(result.url)) result.url else "" }
+        val mergedWans = if (!InviteCodec.isLanUrl(result.url)) (listOf(result.url) + allWans).distinct() else allWans
+        val finalWan = mergedWans.firstOrNull().orEmpty()
         val lanKey = if (result.pathKind == PathKind.LAN) resolver.currentLanNetworkKey() else ""
         val entity = ServerProfileEntity(
             id = id,
             name = name.ifBlank { result.value.myID.take(7) },
             lanUrl = finalLan,
             wanUrl = finalWan,
+            wanUrls = mergedWans.joinToString(","),
             macAddress = macAddress.trim(),
             lanNetworkKey = lanKey,
+            updatedAt = System.currentTimeMillis(),
             isActive = true,
         )
         serverDao.upsert(entity)
@@ -250,16 +268,21 @@ class MonitorRepository @Inject constructor(
             val shield = shieldDef.await() ?: ShieldStatusDto()
             val tunnel = tunnelDef.await() ?: TunnelStatusDto()
 
-            // Silently sync latest WAN tunnel URL, MAC address, and LAN key when connected over LAN.
+            // Silently sync latest WAN tunnel chain, MAC address, and LAN key when connected over LAN.
             var currentWan = srv.wanUrl
             var currentMac = srv.macAddress
             if (activePath.value == PathKind.LAN) {
                 val qrBundle = runCatching { execute(srv) { it.getMonitorQr() } }.getOrNull()
-                val refreshedWan = InviteCodec.sanitizeUrl(tunnel.wanUrl)
-                    .ifBlank { InviteCodec.sanitizeUrl(qrBundle?.wanUrl.orEmpty()) }
+                val discoveredWans = (listOf(tunnel.wanUrl) + tunnel.wanUrls +
+                    listOf(qrBundle?.wanUrl.orEmpty()) + (qrBundle?.wanUrls ?: emptyList()))
+                    .mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }
+                val mergedWans = (discoveredWans + srv.allWanUrls()).distinct()
+                val refreshedWan = mergedWans.firstOrNull().orEmpty()
                 val refreshedMac = qrBundle?.macAddress?.takeIf { it.isNotBlank() } ?: srv.macAddress
                 val lanKey = resolver.currentLanNetworkKey().ifBlank { srv.lanNetworkKey }
-                if (refreshedWan.isNotBlank() && refreshedWan != srv.wanUrl ||
+                val joinedWans = mergedWans.joinToString(",")
+                if ((refreshedWan.isNotBlank() && refreshedWan != srv.wanUrl) ||
+                    joinedWans != srv.wanUrls ||
                     refreshedMac != srv.macAddress || lanKey != srv.lanNetworkKey
                 ) {
                     currentWan = refreshedWan.ifBlank { srv.wanUrl }
@@ -267,8 +290,10 @@ class MonitorRepository @Inject constructor(
                     serverDao.upsert(
                         srv.copy(
                             wanUrl = currentWan,
+                            wanUrls = joinedWans,
                             macAddress = currentMac,
                             lanNetworkKey = lanKey,
+                            updatedAt = System.currentTimeMillis(),
                         ),
                     )
                 }
@@ -405,18 +430,36 @@ class MonitorRepository @Inject constructor(
         execute(srv) { it.postSecurityShieldRestore(mapOf("folderID" to folderId)) }
     }
 
-    suspend fun toggleTunnel(enable: Boolean): TunnelStatusDto = withActiveServer { srv ->
-        val st = execute(srv) { if (enable) it.postTunnelStart() else it.postTunnelStop() }
-        val newWan = InviteCodec.sanitizeUrl(st.wanUrl)
-        if (newWan.isNotBlank() && newWan != srv.wanUrl) {
-            serverDao.upsert(srv.copy(wanUrl = newWan))
+    suspend fun toggleTunnel(enable: Boolean, tunnelToken: String = "", namedWanUrl: String = ""): TunnelStatusDto = withActiveServer { srv ->
+        val st = execute(srv) {
+            if (enable) it.postTunnelStart(TunnelStartRequestDto(tunnelToken = tunnelToken, namedWanUrl = namedWanUrl, autoStart = true))
+            else it.postTunnelStop()
+        }
+        val cleanNamed = InviteCodec.sanitizeUrl(namedWanUrl)
+        val mergedWans = (listOf(cleanNamed, st.wanUrl) + st.wanUrls + srv.allWanUrls())
+            .mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }
+            .distinct()
+        if (mergedWans.isNotEmpty()) {
+            serverDao.upsert(
+                srv.copy(
+                    wanUrl = mergedWans.first(),
+                    wanUrls = mergedWans.joinToString(","),
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
         }
         st
     }
 
     suspend fun refreshServerEndpoints(serverId: String): Boolean {
         val srv = serverDao.getById(serverId) ?: return false
-        val qr = resolver.executeWithFailover(srv.id, srv.lanUrl, srv.wanUrl, srv.lanNetworkKey) { it.getMonitorQr() }
+        val qr = resolver.executeWithFailover(
+            serverId = srv.id,
+            lanUrl = srv.lanUrl,
+            wanUrl = srv.wanUrl,
+            extraWanUrls = srv.allWanUrls().drop(1),
+            savedLanKey = srv.lanNetworkKey,
+        ) { it.getMonitorQr() }
         val newLan = InviteCodec.sanitizeUrl(qr.lanUrl).ifBlank { srv.lanUrl }
         val newWan = InviteCodec.sanitizeUrl(qr.wanUrl).ifBlank { srv.wanUrl }
         val newMac = qr.macAddress.ifBlank { srv.macAddress }
@@ -464,6 +507,7 @@ class MonitorRepository @Inject constructor(
         serverId = srv.id,
         lanUrl = srv.lanUrl,
         wanUrl = srv.wanUrl,
+        extraWanUrls = srv.allWanUrls().drop(1),
         savedLanKey = srv.lanNetworkKey,
         block = block,
     )

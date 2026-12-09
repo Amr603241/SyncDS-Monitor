@@ -47,4 +47,29 @@ class ConnectionResolverTest {
         assertEquals(0xAA.toByte(), pkt[6])
         assertEquals(0xFF.toByte(), pkt[101])
     }
+
+    @Test
+    fun `raceConnect succeeds via second WAN URL when first WAN URL fails`() = runTest {
+        val deadWan = MockWebServer().apply { start() }
+        val deadUrl = deadWan.url("/").toString().trimEnd('/')
+        deadWan.shutdown()
+
+        val liveWan = MockWebServer()
+        liveWan.enqueue(MockResponse().setResponseCode(200).setBody("""{"myID":"NODE-CHAIN","uptime":99}"""))
+        liveWan.start()
+        try {
+            val resolver = ConnectionResolver.forTest(VaultStorage.inMemoryForTest(), Json { ignoreUnknownKeys = true })
+            val res = resolver.raceConnect(
+                lanUrl = "",
+                wanUrl = deadUrl,
+                apiKey = "k",
+                pinnedFingerprint = null,
+                extraWanUrls = listOf(liveWan.url("/").toString().trimEnd('/')),
+            ) { svc, _ -> svc.getSystemStatus() }
+            assertEquals("NODE-CHAIN", res.value.myID)
+            assertEquals(PathKind.WAN, res.pathKind)
+        } finally {
+            liveWan.shutdown()
+        }
+    }
 }

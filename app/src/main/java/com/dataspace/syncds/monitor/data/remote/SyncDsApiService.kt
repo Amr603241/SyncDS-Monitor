@@ -85,7 +85,7 @@ interface SyncDsApiService {
     suspend fun getTunnelStatus(): TunnelStatusDto
 
     @POST("rest/syncds/tunnel/start")
-    suspend fun postTunnelStart(@Body body: Map<String, String> = emptyMap()): TunnelStatusDto
+    suspend fun postTunnelStart(@Body body: TunnelStartRequestDto = TunnelStartRequestDto()): TunnelStatusDto
 
     @POST("rest/syncds/tunnel/stop")
     suspend fun postTunnelStop(): TunnelStatusDto

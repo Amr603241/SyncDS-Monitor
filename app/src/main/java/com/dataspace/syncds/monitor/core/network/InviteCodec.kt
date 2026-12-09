@@ -10,6 +10,7 @@ import java.util.Base64
 data class ParsedInvite(
     val lanUrl: String = "",
     val wanUrl: String = "",
+    val wanUrls: List<String> = emptyList(),
     val apiKey: String = "",
     val certSha256: String? = null,
     val name: String = "",
@@ -101,9 +102,15 @@ object InviteCodec {
                 }
                 val decoded = String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
                 val obj = json.parseToJsonElement(decoded).jsonObject
+                val primaryWan = sanitizeUrl(obj["wanUrl"]?.jsonPrimitive?.content.orEmpty())
+                val multiWan = obj["wanUrls"]?.jsonPrimitive?.content.orEmpty()
+                    .split(",")
+                    .mapNotNull { sanitizeUrl(it).takeIf(String::isNotBlank) }
+                    .let { list -> if (primaryWan.isNotBlank()) (listOf(primaryWan) + list).distinct() else list }
                 ParsedInvite(
                     lanUrl = sanitizeUrl(obj["lanUrl"]?.jsonPrimitive?.content.orEmpty()),
-                    wanUrl = sanitizeUrl(obj["wanUrl"]?.jsonPrimitive?.content.orEmpty()),
+                    wanUrl = primaryWan,
+                    wanUrls = multiWan,
                     apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
                     certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
                     name = obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),

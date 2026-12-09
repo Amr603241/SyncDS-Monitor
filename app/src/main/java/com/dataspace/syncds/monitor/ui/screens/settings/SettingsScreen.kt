@@ -45,6 +45,7 @@ fun SettingsScreen(
     onSelectServer: (String) -> Unit,
     onRefreshServer: (String) -> Unit,
     onSaveWanUrl: (String, String) -> Unit,
+    onConfigurePersistentTunnel: (String, String) -> Unit,
     onDeleteServer: (String) -> Unit,
     onAddServer: () -> Unit,
     onRestartPcService: () -> Unit,
@@ -69,7 +70,11 @@ fun SettingsScreen(
         }
 
         items(servers, key = { it.id }) { srv ->
-            var editingWan by remember(srv.id, srv.wanUrl) { mutableStateOf(srv.wanUrl) }
+            var editingWan by remember(srv.id, srv.wanUrls, srv.wanUrl) {
+                mutableStateOf(srv.wanUrls.ifBlank { srv.wanUrl })
+            }
+            var tunnelToken by remember(srv.id) { mutableStateOf("") }
+            var namedDomain by remember(srv.id) { mutableStateOf("") }
             SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -123,6 +128,35 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("حذف", maxLines = 1)
+                    }
+                }
+                if (srv.isActive) {
+                    Text(
+                        text = "تثبيت عنوان خارجي دائم (EasyTier / Cloudflare Token)",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = namedDomain,
+                            onValueChange = { namedDomain = it },
+                            label = { Text("الرابط الدائم (مثال https://sync.domain.com أو EasyTier)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = tunnelToken,
+                            onValueChange = { tunnelToken = it },
+                            label = { Text("Cloudflare Tunnel Token (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Button(
+                        onClick = { onConfigurePersistentTunnel(tunnelToken, namedDomain) },
+                        enabled = tunnelToken.isNotBlank() || namedDomain.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("تفعيل النفق الدائم على الحاسوب")
                     }
                 }
             }

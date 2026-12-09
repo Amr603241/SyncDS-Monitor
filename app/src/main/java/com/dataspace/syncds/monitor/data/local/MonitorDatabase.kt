@@ -19,11 +19,18 @@ data class ServerProfileEntity(
     val name: String,
     val lanUrl: String,
     val wanUrl: String = "",
+    val wanUrls: String = "",
     val macAddress: String = "",
     val lanNetworkKey: String = "",
     val updatedAt: Long = 0L,
     val isActive: Boolean = false,
-)
+) {
+    fun allWanUrls(): List<String> =
+        (listOf(wanUrl) + wanUrls.split(","))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+}
 
 @Dao
 interface ServerProfileDao {
@@ -58,7 +65,7 @@ interface ServerProfileDao {
     suspend fun deleteById(id: String)
 }
 
-@Database(entities = [ServerProfileEntity::class], version = 3, exportSchema = false)
+@Database(entities = [ServerProfileEntity::class], version = 4, exportSchema = false)
 abstract class MonitorDatabase : RoomDatabase() {
     abstract fun serverDao(): ServerProfileDao
 
@@ -73,6 +80,12 @@ abstract class MonitorDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 runCatching { db.execSQL("ALTER TABLE server_profiles ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0") }
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching { db.execSQL("ALTER TABLE server_profiles ADD COLUMN wanUrls TEXT NOT NULL DEFAULT ''") }
             }
         }
     }

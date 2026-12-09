@@ -15,8 +15,8 @@ android {
         applicationId = "com.dataspace.syncds.monitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.6.0"
+        versionCode = 17
+        versionName = "2.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
