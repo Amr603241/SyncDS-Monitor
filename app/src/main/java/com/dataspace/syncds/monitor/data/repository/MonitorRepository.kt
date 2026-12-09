@@ -14,6 +14,7 @@ import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
 import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShieldStatusDto
+import com.dataspace.syncds.monitor.data.remote.SyncDsCommandRequestDto
 import com.dataspace.syncds.monitor.data.remote.TunnelStatusDto
 import com.dataspace.syncds.monitor.data.remote.VirtualFileOpRequestDto
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -342,11 +343,19 @@ class MonitorRepository @Inject constructor(
     }
 
     suspend fun setDevicePaused(deviceId: String, paused: Boolean) = withActiveServer { srv ->
-        execute(srv) { it.patchDevice(deviceId, mapOf("paused" to paused)) }
+        execute(srv) {
+            it.postSyncDSCommand(SyncDsCommandRequestDto(if (paused) "pause_device" else "resume_device", deviceId))
+        }
     }
 
     suspend fun setFolderPaused(folderId: String, paused: Boolean) = withActiveServer { srv ->
-        execute(srv) { it.patchFolder(folderId, mapOf("paused" to paused)) }
+        execute(srv) {
+            it.postSyncDSCommand(SyncDsCommandRequestDto(if (paused) "pause_folder" else "resume_folder", folderId))
+        }
+    }
+
+    suspend fun sendCommand(command: String, target: String = "") = withActiveServer { srv ->
+        execute(srv) { it.postSyncDSCommand(SyncDsCommandRequestDto(command = command, target = target)) }
     }
 
     suspend fun rescanFolder(folderId: String) = withActiveServer { srv ->

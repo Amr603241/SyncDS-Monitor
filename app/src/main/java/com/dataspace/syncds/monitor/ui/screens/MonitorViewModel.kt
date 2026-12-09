@@ -22,6 +22,7 @@ import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.repository.DashboardSnapshot
 import com.dataspace.syncds.monitor.data.repository.MonitorRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -135,18 +136,62 @@ class MonitorViewModel @Inject constructor(
     }
 
     fun toggleDevicePause(deviceId: String, paused: Boolean) {
+        _uiState.update { st ->
+            st.copy(
+                snapshot = st.snapshot?.let { snap ->
+                    snap.copy(devices = snap.devices.map { if (it.id == deviceId) it.copy(paused = paused) else it })
+                },
+            )
+        }
         viewModelScope.launch {
             runCatching { repository.setDevicePaused(deviceId, paused) }
-                .onSuccess { refresh() }
-                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = if (paused) "تم إيقاف الجهاز مؤقتاً" else "تم استئناف مزامنة الجهاز") }
+                    refresh()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(error = e.localizedMessage ?: "فشل تنفيذ أمر الجهاز") }
+                    refresh()
+                }
         }
     }
 
     fun toggleFolderPause(folderId: String, paused: Boolean) {
+        _uiState.update { st ->
+            st.copy(
+                snapshot = st.snapshot?.let { snap ->
+                    snap.copy(folders = snap.folders.map { if (it.id == folderId) it.copy(paused = paused) else it })
+                },
+            )
+        }
         viewModelScope.launch {
             runCatching { repository.setFolderPaused(folderId, paused) }
-                .onSuccess { refresh() }
-                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = if (paused) "تم إيقاف المجلد مؤقتاً" else "تم استئناف مزامنة المجلد") }
+                    refresh()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(error = e.localizedMessage ?: "فشل تنفيذ أمر المجلد") }
+                    refresh()
+                }
+        }
+    }
+
+    fun sendGlobalCommand(command: String) {
+        viewModelScope.launch {
+            runCatching { repository.sendCommand(command) }
+                .onSuccess {
+                    val label = when (command) {
+                        "pause_all" -> "تم إيقاف جميع الأجهزة والمجلدات"
+                        "resume_all" -> "تم استئناف جميع الأجهزة والمجلدات"
+                        "rescan_all" -> "تم بدء فحص جميع المجلدات"
+                        "restart_pc_service" -> "جاري إعادة تشغيل خدمة Sync DS على الحاسوب"
+                        else -> "تم تنفيذ الأمر"
+                    }
+                    _uiState.update { it.copy(statusMessage = label) }
+                    refresh()
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage ?: "فشل تنفيذ الأمر") } }
         }
     }
 
@@ -258,12 +303,21 @@ class MonitorViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.toggleTunnel(enable) }
                 .onSuccess { st ->
-                    _uiState.update {
-                        it.copy(statusMessage = if (st.active) "تم تشغيل النفق: ${st.wanUrl}" else if (enable) st.lastError.ifBlank { "جاري تشغيل النفق..." } else "تم إيقاف النفق")
+                    val msg = when {
+                        st.active && st.wanUrl.isNotBlank() -> "تم تشغيل النفق: ${st.wanUrl}"
+                        st.installing -> "جاري تنزيل وتجهيز cloudflared..."
+                        enable && st.lastError.isNotBlank() -> st.lastError
+                        enable -> "جاري تشغيل النفق..."
+                        else -> "تم إيقاف النفق"
                     }
+                    _uiState.update { it.copy(statusMessage = msg) }
                     refresh()
+                    if (enable && st.wanUrl.isBlank()) {
+                        delay(4500)
+                        refresh()
+                    }
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage ?: "فشل التحكم بالنفق") } }
         }
     }
 

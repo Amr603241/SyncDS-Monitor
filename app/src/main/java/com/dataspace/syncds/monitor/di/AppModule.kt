@@ -27,7 +27,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MonitorDatabase =
         Room.databaseBuilder(context, MonitorDatabase::class.java, "syncds_monitor_v2.db")
-            .fallbackToDestructiveMigration(true)
+            .addMigrations(MonitorDatabase.MIGRATION_1_2, MonitorDatabase.MIGRATION_2_3)
             .build()
 
     @Provides

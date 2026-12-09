@@ -9,6 +9,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "server_profiles")
@@ -19,6 +21,7 @@ data class ServerProfileEntity(
     val wanUrl: String = "",
     val macAddress: String = "",
     val lanNetworkKey: String = "",
+    val updatedAt: Long = 0L,
     val isActive: Boolean = false,
 )
 
@@ -55,7 +58,22 @@ interface ServerProfileDao {
     suspend fun deleteById(id: String)
 }
 
-@Database(entities = [ServerProfileEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ServerProfileEntity::class], version = 3, exportSchema = false)
 abstract class MonitorDatabase : RoomDatabase() {
     abstract fun serverDao(): ServerProfileDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching { db.execSQL("ALTER TABLE server_profiles ADD COLUMN macAddress TEXT NOT NULL DEFAULT ''") }
+                runCatching { db.execSQL("ALTER TABLE server_profiles ADD COLUMN lanNetworkKey TEXT NOT NULL DEFAULT ''") }
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching { db.execSQL("ALTER TABLE server_profiles ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0") }
+            }
+        }
+    }
 }

@@ -15,14 +15,27 @@ android {
         applicationId = "com.dataspace.syncds.monitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "2.5.0"
+        versionCode = 16
+        versionName = "2.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("shared") {
+            storeFile = file("syncds-shared.keystore")
+            storePassword = "syncds-v2-persistent"
+            keyAlias = "syncds"
+            keyPassword = "syncds-v2-persistent"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+        }
         release {
+            signingConfig = signingConfigs.getByName("shared")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

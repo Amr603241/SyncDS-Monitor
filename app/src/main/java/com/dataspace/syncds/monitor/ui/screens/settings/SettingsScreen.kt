@@ -47,6 +47,7 @@ fun SettingsScreen(
     onSaveWanUrl: (String, String) -> Unit,
     onDeleteServer: (String) -> Unit,
     onAddServer: () -> Unit,
+    onRestartPcService: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
     onOpenUpdateBrowser: () -> Unit,
@@ -161,6 +162,12 @@ fun SettingsScreen(
                     ) {
                         Text("فحص التحديثات")
                     }
+                }
+                OutlinedButton(
+                    onClick = onRestartPcService,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("إعادة تشغيل خدمة Sync DS على الحاسوب")
                 }
             }
         }

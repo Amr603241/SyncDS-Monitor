@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -20,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,6 +32,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dataspace.syncds.monitor.core.network.PathKind
@@ -46,6 +52,7 @@ fun DashboardScreen(
     latencyMs: Long?,
     onRefresh: () -> Unit,
     onRunDoctor: () -> Unit,
+    onGlobalCommand: (String) -> Unit,
     onSwitchPath: (PathKind) -> Unit,
     onToggleTunnel: (Boolean) -> Unit,
     onWakeOnLan: () -> Unit,
@@ -55,6 +62,8 @@ fun DashboardScreen(
     onDismissUpdate: () -> Unit,
 ) {
     val snap = state.snapshot
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -203,13 +212,20 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val tunnelOn = snap?.tunnel?.active == true
+                    val tunnelBusy = snap?.tunnel?.installing == true
                     OutlinedButton(
                         onClick = { onToggleTunnel(!tunnelOn) },
-                        enabled = !state.loading,
+                        enabled = !state.loading && !tunnelBusy,
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Default.Cloud, contentDescription = null)
-                        Text(if (tunnelOn) " إيقاف النفق" else " تشغيل النفق")
+                        Text(
+                            when {
+                                tunnelBusy -> " جاري التجهيز..."
+                                tunnelOn -> " إيقاف النفق"
+                                else -> " تشغيل النفق"
+                            },
+                        )
                     }
                     if (snap?.macAddress?.isNotBlank() == true) {
                         OutlinedButton(
@@ -221,12 +237,43 @@ fun DashboardScreen(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onGlobalCommand("pause_all") },
+                        enabled = !state.loading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.Pause, contentDescription = null)
+                        Text(" إيقاف الكل", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onGlobalCommand("resume_all") },
+                        enabled = !state.loading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Text(" استئناف الكل", maxLines = 1)
+                    }
+                }
                 if (snap?.tunnel?.wanUrl?.isNotBlank() == true) {
-                    Text(
-                        text = "النفق: ${snap.tunnel.wanUrl}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "النفق النشط: ${snap.tunnel.wanUrl}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { clipboard.setText(AnnotatedString(snap.tunnel.wanUrl)) }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "نسخ")
+                        }
+                    }
                 }
             }
         }

@@ -119,9 +119,16 @@ data class ShareLinkResponseDto(
 data class TunnelStatusDto(
     val enabled: Boolean = false,
     val active: Boolean = false,
+    val installing: Boolean = false,
     val wanUrl: String = "",
     val provider: String = "",
     val lastError: String = "",
+)
+
+@Serializable
+data class SyncDsCommandRequestDto(
+    val command: String,
+    val target: String = "",
 )
 
 @Serializable

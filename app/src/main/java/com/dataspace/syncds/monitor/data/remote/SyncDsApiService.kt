@@ -90,6 +90,9 @@ interface SyncDsApiService {
     @POST("rest/syncds/tunnel/stop")
     suspend fun postTunnelStop(): TunnelStatusDto
 
+    @POST("rest/syncds/command")
+    suspend fun postSyncDSCommand(@Body body: SyncDsCommandRequestDto)
+
     @POST("rest/syncds/files/hydrate")
     suspend fun postFileHydrate(@Body body: VirtualFileOpRequestDto)
 
