@@ -1,262 +1,199 @@
 package com.dataspace.syncds.monitor.ui.screens.folders
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import com.dataspace.syncds.monitor.R
-import com.dataspace.syncds.monitor.data.remote.DbStatusDto
-import com.dataspace.syncds.monitor.data.remote.FolderConfigDto
+import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
+import com.dataspace.syncds.monitor.data.repository.FolderItem
 import com.dataspace.syncds.monitor.ui.components.LtrText
+import com.dataspace.syncds.monitor.ui.components.SectionCard
 import com.dataspace.syncds.monitor.ui.components.StatusPill
 import com.dataspace.syncds.monitor.ui.components.formatBytes
-import com.dataspace.syncds.monitor.ui.screens.dashboard.DashboardUiState
-import com.dataspace.syncds.monitor.ui.theme.StatusDanger
-import com.dataspace.syncds.monitor.ui.theme.StatusSuccess
-import com.dataspace.syncds.monitor.ui.theme.StatusWarning
 
-enum class FolderFilter { ALL, SYNCING, OUT_OF_SYNC, PAUSED, VAULT }
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoldersScreen(
-    uiState: DashboardUiState,
-    onRescanFolder: (String) -> Unit,
-    onTogglePauseFolder: (String, Boolean) -> Unit,
-    onBrowseFolder: (String) -> Unit,
+    folders: List<FolderItem>,
+    browsingFolderId: String?,
+    browsingPrefix: String,
+    browseEntries: List<BrowseEntryDto>,
+    browseBusy: Boolean,
+    onRescan: (String) -> Unit,
+    onTogglePause: (String, Boolean) -> Unit,
+    onBrowse: (String, String) -> Unit,
+    onCloseBrowser: () -> Unit,
+    onDownloadFile: (String, String) -> Unit,
+    onShareFile: (String, String, (String) -> Unit) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(FolderFilter.ALL) }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
 
-    val folders = uiState.snapshot?.config?.folders.orEmpty()
-    val statuses = uiState.folderStatuses
-
-    val filtered = remember(folders, statuses, query, filter) {
-        folders.filter { f ->
-            val q = query.trim().lowercase()
-            val matchesQuery = q.isEmpty() ||
-                f.label.lowercase().contains(q) ||
-                f.id.lowercase().contains(q) ||
-                f.path.lowercase().contains(q)
-            val st = statuses[f.id]
-            val matchesFilter = when (filter) {
-                FolderFilter.ALL -> true
-                FolderFilter.SYNCING -> st?.state == "syncing" || st?.state == "scanning"
-                FolderFilter.OUT_OF_SYNC -> (st?.needBytes ?: 0L) > 0L
-                FolderFilter.PAUSED -> f.paused
-                FolderFilter.VAULT -> f.sensitiveVault
-            }
-            matchesQuery && matchesFilter
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            placeholder = { Text(stringResource(R.string.search_folders_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    if (folders.isEmpty()) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            FilterChip(
-                selected = filter == FolderFilter.ALL,
-                onClick = { filter = FolderFilter.ALL },
-                label = { Text(stringResource(R.string.filter_all)) },
-            )
-            FilterChip(
-                selected = filter == FolderFilter.SYNCING,
-                onClick = { filter = FolderFilter.SYNCING },
-                label = { Text(stringResource(R.string.filter_syncing)) },
-            )
-            FilterChip(
-                selected = filter == FolderFilter.OUT_OF_SYNC,
-                onClick = { filter = FolderFilter.OUT_OF_SYNC },
-                label = { Text(stringResource(R.string.filter_out_of_sync)) },
-            )
-            FilterChip(
-                selected = filter == FolderFilter.PAUSED,
-                onClick = { filter = FolderFilter.PAUSED },
-                label = { Text(stringResource(R.string.filter_paused)) },
-            )
-            FilterChip(
-                selected = filter == FolderFilter.VAULT,
-                onClick = { filter = FolderFilter.VAULT },
-                label = { Text(stringResource(R.string.filter_vault)) },
-            )
+            Text("لا توجد مجلدات مشتركة", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-
+    } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(filtered, key = { it.id }) { folder ->
-                FolderCard(
-                    folder = folder,
-                    status = statuses[folder.id],
-                    onRescan = { onRescanFolder(folder.id) },
-                    onTogglePause = { onTogglePauseFolder(folder.id, !folder.paused) },
-                    onBrowse = { onBrowseFolder(folder.id) },
-                )
+            items(folders, key = { it.id }) { folder ->
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(folder.label, style = MaterialTheme.typography.titleMedium)
+                            LtrText(
+                                text = folder.path,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        StatusPill(
+                            text = "${folder.inSyncPct}%",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { folder.inSyncPct / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(onClick = { onBrowse(folder.id, "") }, modifier = Modifier.weight(1f)) {
+                            Text("تصفح")
+                        }
+                        OutlinedButton(onClick = { onRescan(folder.id) }, modifier = Modifier.weight(1f)) {
+                            Text("فحص")
+                        }
+                        OutlinedButton(
+                            onClick = { onTogglePause(folder.id, !folder.paused) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (folder.paused) "استئناف" else "إيقاف")
+                        }
+                    }
+                }
             }
         }
     }
-}
 
-@Composable
-private fun FolderCard(
-    folder: FolderConfigDto,
-    status: DbStatusDto?,
-    onRescan: () -> Unit,
-    onTogglePause: () -> Unit,
-    onBrowse: () -> Unit,
-) {
-    val globalBytes = status?.globalBytes ?: 0L
-    val needBytes = status?.needBytes ?: 0L
-    val pct = if (globalBytes > 0L) {
-        ((globalBytes - needBytes).coerceAtLeast(0L).toFloat() / globalBytes.toFloat()).coerceIn(0f, 1f)
-    } else {
-        1f
-    }
-    val tint = when {
-        folder.paused -> StatusWarning
-        needBytes > 0L -> StatusDanger
-        else -> StatusSuccess
-    }
-    val statusText = when {
-        folder.paused -> stringResource(R.string.filter_paused)
-        status?.state == "syncing" -> stringResource(R.string.filter_syncing)
-        needBytes > 0L -> stringResource(R.string.filter_out_of_sync)
-        else -> stringResource(R.string.status_up_to_date)
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    if (browsingFolderId != null) {
+        ModalBottomSheet(onDismissRequest = onCloseBrowser) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = folder.label.ifBlank { folder.id },
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        if (folder.sensitiveVault) {
-                            Icon(
-                                Icons.Default.Lock,
-                                contentDescription = stringResource(R.string.filter_vault),
-                                tint = StatusWarning,
-                            )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = browsingPrefix.ifBlank { "جذر المجلد" },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (browsingPrefix.isNotBlank()) {
+                        val parent = browsingPrefix.trimEnd('/').substringBeforeLast('/', "")
+                        TextButton(onClick = {
+                            onBrowse(browsingFolderId, if (parent.isBlank()) "" else "$parent/")
+                        }) {
+                            Text("أعلى")
                         }
                     }
-                    LtrText(
-                        text = folder.path,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-                StatusPill(label = statusText, tint = tint)
-            }
-
-            LinearProgressIndicator(
-                progress = { pct },
-                modifier = Modifier.fillMaxWidth(),
-                color = tint,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LtrText(
-                    text = "${status?.localFiles ?: 0} files • ${formatBytes(status?.localBytes ?: 0L)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onBrowse,
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null)
-                    Text(text = " " + stringResource(R.string.browse_files), maxLines = 1)
+                if (browseBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-                OutlinedButton(
-                    onClick = onTogglePause,
-                    modifier = Modifier.heightIn(min = 44.dp),
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    Icon(if (folder.paused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = null)
-                }
-                OutlinedButton(
-                    onClick = onRescan,
-                    enabled = !folder.paused,
-                    modifier = Modifier.heightIn(min = 44.dp),
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null)
+                    items(browseEntries, key = { it.name + it.type }) { entry ->
+                        val isDir = entry.type.contains("DIRECTORY", ignoreCase = true)
+                        val relPath = if (browsingPrefix.isBlank()) entry.name else "$browsingPrefix${entry.name}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isDir) onBrowse(browsingFolderId, "$relPath/")
+                                    else onDownloadFile(browsingFolderId, relPath)
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (isDir) {
+                                Icon(Icons.Default.Folder, contentDescription = null)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp),
+                            ) {
+                                Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                                if (!isDir) {
+                                    Text(
+                                        formatBytes(entry.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (!isDir) {
+                                IconButton(onClick = { onDownloadFile(browsingFolderId, relPath) }) {
+                                    Icon(Icons.Default.Download, contentDescription = "تنزيل")
+                                }
+                                IconButton(onClick = {
+                                    onShareFile(browsingFolderId, relPath) { link ->
+                                        clipboard.setText(AnnotatedString(link))
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Share, contentDescription = "مشاركة")
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
                 }
             }
         }

@@ -1,0 +1,217 @@
+package com.dataspace.syncds.monitor.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.dataspace.syncds.monitor.core.network.PathKind
+import com.dataspace.syncds.monitor.core.security.ThemeMode
+import com.dataspace.syncds.monitor.core.security.VaultStorage
+import com.dataspace.syncds.monitor.core.update.AppUpdateInfo
+import com.dataspace.syncds.monitor.core.update.AppUpdater
+import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
+import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
+import com.dataspace.syncds.monitor.data.repository.DashboardSnapshot
+import com.dataspace.syncds.monitor.data.repository.MonitorRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class MainUiState(
+    val loading: Boolean = false,
+    val snapshot: DashboardSnapshot? = null,
+    val error: String? = null,
+    val statusMessage: String? = null,
+    val updateInfo: AppUpdateInfo? = null,
+    val updateProgress: Float? = null,
+    val browsingFolderId: String? = null,
+    val browsingPrefix: String = "",
+    val browseEntries: List<BrowseEntryDto> = emptyList(),
+    val browseBusy: Boolean = false,
+)
+
+@HiltViewModel
+class MonitorViewModel @Inject constructor(
+    private val repository: MonitorRepository,
+    private val updater: AppUpdater,
+    private val vault: VaultStorage,
+) : ViewModel() {
+
+    val servers: StateFlow<List<ServerProfileEntity>> = repository.observeServers()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val activeServer: StateFlow<ServerProfileEntity?> = repository.observeActiveServer()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val activePath: StateFlow<PathKind?> = repository.activePath
+    val themeMode: StateFlow<ThemeMode> = vault.themeMode
+
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            activeServer.collectLatest { srv ->
+                if (srv != null) refresh() else _uiState.update { it.copy(snapshot = null, error = null) }
+            }
+        }
+    }
+
+    fun clearMessage() = _uiState.update { it.copy(statusMessage = null, error = null) }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, error = null) }
+            runCatching { repository.fetchDashboard() }
+                .onSuccess { snap -> _uiState.update { it.copy(loading = false, snapshot = snap) } }
+                .onFailure { err ->
+                    _uiState.update { it.copy(loading = false, error = err.localizedMessage ?: "تعذر التحديث") }
+                }
+        }
+    }
+
+    fun runDoctor() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, error = null) }
+            runCatching { repository.runDoctorFixAll() }
+                .onSuccess { msg ->
+                    _uiState.update { it.copy(statusMessage = msg) }
+                    refresh()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(loading = false, error = err.localizedMessage) }
+                }
+        }
+    }
+
+    fun toggleDevicePause(deviceId: String, paused: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setDevicePaused(deviceId, paused) }
+                .onSuccess { refresh() }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun toggleFolderPause(folderId: String, paused: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setFolderPaused(folderId, paused) }
+                .onSuccess { refresh() }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun rescanFolder(folderId: String) {
+        viewModelScope.launch {
+            runCatching { repository.rescanFolder(folderId) }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "تم بدء فحص المجلد") }
+                    refresh()
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun openFolderBrowser(folderId: String, prefix: String = "") {
+        viewModelScope.launch {
+            _uiState.update { it.copy(browsingFolderId = folderId, browsingPrefix = prefix, browseBusy = true) }
+            runCatching { repository.browseFolder(folderId, prefix) }
+                .onSuccess { list -> _uiState.update { it.copy(browseEntries = list, browseBusy = false) } }
+                .onFailure { e -> _uiState.update { it.copy(browseBusy = false, error = e.localizedMessage) } }
+        }
+    }
+
+    fun closeFolderBrowser() {
+        _uiState.update { it.copy(browsingFolderId = null, browsingPrefix = "", browseEntries = emptyList()) }
+    }
+
+    fun downloadAndOpenFile(context: Context, folderId: String, relativePath: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true) }
+            runCatching {
+                val file = repository.downloadRemoteFile(folderId, relativePath)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val mime = context.contentResolver.getType(uri) ?: "*/*"
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(Intent.createChooser(intent, file.name))
+                file.name
+            }.onSuccess { name ->
+                _uiState.update { it.copy(browseBusy = false, statusMessage = "تم تنزيل: $name") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(browseBusy = false, error = e.localizedMessage ?: "فشل التنزيل") }
+            }
+        }
+    }
+
+    fun createShareLink(folderId: String, relativePath: String, onLink: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.createShareLink(folderId, relativePath) }
+                .onSuccess { url ->
+                    onLink(url)
+                    _uiState.update { it.copy(statusMessage = "تم إنشاء ونسخ رابط المشاركة") }
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun setActiveServer(id: String) = viewModelScope.launch { repository.setActiveServer(id) }
+    fun updateWanUrl(id: String, wan: String) = viewModelScope.launch {
+        repository.updateWanUrl(id, wan)
+        _uiState.update { it.copy(statusMessage = "تم حفظ رابط النفق الخارجي") }
+        refresh()
+    }
+
+    fun deleteServer(id: String) = viewModelScope.launch { repository.deleteServer(id) }
+    fun setThemeMode(mode: ThemeMode) = vault.setThemeMode(mode)
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, error = null) }
+            runCatching { updater.checkLatestUpdate() }
+                .onSuccess { info ->
+                    _uiState.update {
+                        it.copy(
+                            loading = false,
+                            updateInfo = info,
+                            statusMessage = if (info == null) "أنت على أحدث إصدار" else "يتوفر إصدار جديد ${info.latestVersion}",
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(loading = false, error = "تعذر فحص التحديثات: ${e.localizedMessage}") }
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = _uiState.value.updateInfo ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(updateProgress = 0f, error = null) }
+            runCatching {
+                val apk = updater.downloadAndPrepareApk(info.apkUrl) { p ->
+                    _uiState.update { it.copy(updateProgress = p) }
+                }
+                updater.launchInstall(apk)
+            }.onSuccess { started ->
+                _uiState.update {
+                    it.copy(
+                        updateProgress = null,
+                        statusMessage = if (started) null else "فعّل إذن تثبيت التطبيقات ثم أعد الضغط",
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(updateProgress = null, error = e.localizedMessage ?: "فشل التحديث") }
+            }
+        }
+    }
+}

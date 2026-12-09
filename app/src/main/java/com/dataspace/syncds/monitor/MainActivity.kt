@@ -1,255 +1,183 @@
 package com.dataspace.syncds.monitor
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import com.dataspace.syncds.monitor.ui.screens.commands.CommandCenterScreen
+import com.dataspace.syncds.monitor.ui.screens.MonitorViewModel
+import com.dataspace.syncds.monitor.ui.screens.connect.ConnectScreen
 import com.dataspace.syncds.monitor.ui.screens.dashboard.DashboardScreen
-import com.dataspace.syncds.monitor.ui.screens.dashboard.DashboardViewModel
 import com.dataspace.syncds.monitor.ui.screens.devices.DevicesScreen
-import com.dataspace.syncds.monitor.ui.screens.folders.FileBrowserScreen
 import com.dataspace.syncds.monitor.ui.screens.folders.FoldersScreen
-import com.dataspace.syncds.monitor.ui.screens.issues.IssuesScreen
-import com.dataspace.syncds.monitor.ui.screens.onboarding.ServerSetupScreen
 import com.dataspace.syncds.monitor.ui.screens.settings.SettingsScreen
-import com.dataspace.syncds.monitor.ui.theme.SyncDsMonitorTheme
-import com.dataspace.syncds.monitor.worker.NotificationHelper
+import com.dataspace.syncds.monitor.ui.theme.SyncDsTheme
 import dagger.hilt.android.AndroidEntryPoint
-import java.util.Locale
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
-    private val requestNotifPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { _ -> }
+    private var deepLinkUri by mutableStateOf<String?>(null)
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        val initialExtraRoute = intent?.getStringExtra(NotificationHelper.EXTRA_ROUTE)
-        val initialDeepLink = intent?.data?.toString()
-        setContent {
-            val dashboardVm: DashboardViewModel = hiltViewModel()
-            val servers by dashboardVm.servers.collectAsState()
-            val uiState by dashboardVm.uiState.collectAsState()
-            val appSettings by dashboardVm.settings.collectAsState()
-            val updateState by dashboardVm.updateState.collectAsState()
+        enableEdgeToEdge()
+        deepLinkUri = intent?.dataString
 
-            val baseContext = LocalContext.current
-            val localizedContext = remember(baseContext, appSettings.languageCode) {
-                wrapLocaleContext(baseContext, appSettings.languageCode)
-            }
-            val layoutDir = remember(appSettings.languageCode) {
-                when (appSettings.languageCode) {
-                    "ar" -> LayoutDirection.Rtl
-                    "en" -> LayoutDirection.Ltr
-                    else -> if (Locale.getDefault().language == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
+        setContent {
+            val vm: MonitorViewModel = hiltViewModel()
+            val themeMode by vm.themeMode.collectAsState()
+            val activeServer by vm.activeServer.collectAsState()
+            val servers by vm.servers.collectAsState()
+            val activePath by vm.activePath.collectAsState()
+            val uiState by vm.uiState.collectAsState()
+            val context = LocalContext.current
+            var addingServer by rememberSaveable { mutableStateOf(false) }
+            var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+            val snackbarHostState = remember { SnackbarHostState() }
+
+            LaunchedEffect(uiState.statusMessage, uiState.error) {
+                val msg = uiState.statusMessage ?: uiState.error
+                if (!msg.isNullOrBlank()) {
+                    snackbarHostState.showSnackbar(msg)
+                    vm.clearMessage()
                 }
             }
 
-            CompositionLocalProvider(
-                LocalContext provides localizedContext,
-                LocalLayoutDirection provides layoutDir,
-            ) {
-                SyncDsMonitorTheme(themeMode = appSettings.themeMode) {
-                    val navController = rememberNavController()
-                    val backStackEntry by navController.currentBackStackEntryAsState()
-                    val currentRoute = backStackEntry?.destination?.route
-                    val startRoute = when {
-                        !initialDeepLink.isNullOrBlank() -> "setup"
-                        servers.isEmpty() -> "setup"
-                        !initialExtraRoute.isNullOrBlank() -> initialExtraRoute
-                        else -> "dashboard"
+            SyncDsTheme(mode = themeMode) {
+                if (activeServer == null || addingServer || !deepLinkUri.isNullOrBlank()) {
+                    if (addingServer && activeServer != null) {
+                        BackHandler { addingServer = false }
                     }
-
-                    androidx.compose.runtime.LaunchedEffect(servers) {
-                        if (servers.isNotEmpty() && currentRoute == "setup") {
-                            dashboardVm.refresh()
-                            navController.navigate("dashboard") {
-                                popUpTo("setup") { inclusive = true }
-                            }
-                        }
+                    ConnectScreen(
+                        initialInvite = deepLinkUri,
+                        onConnected = {
+                            deepLinkUri = null
+                            addingServer = false
+                            selectedTab = 0
+                        },
+                    )
+                } else {
+                    if (selectedTab != 0) {
+                        BackHandler { selectedTab = 0 }
                     }
-
+                    @OptIn(ExperimentalMaterial3Api::class)
                     Scaffold(
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
                         topBar = {
                             TopAppBar(
-                                title = { Text(stringResource(R.string.app_name)) },
-                                actions = {
-                                    IconButton(onClick = { navController.navigate("settings") { launchSingleTop = true } }) {
-                                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.nav_settings))
-                                    }
+                                title = {
+                                    Text(
+                                        when (selectedTab) {
+                                            0 -> "الرئيسية"
+                                            1 -> "الأجهزة"
+                                            2 -> "المجلدات"
+                                            else -> "الإعدادات"
+                                        },
+                                    )
                                 },
                             )
                         },
                         bottomBar = {
-                            if (currentRoute != "setup") {
-                                NavigationBar {
-                                    NavigationBarItem(
-                                        selected = currentRoute == "dashboard",
-                                        onClick = { navController.navigate("dashboard") { launchSingleTop = true } },
-                                        icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                                        label = { Text(stringResource(R.string.nav_dashboard), maxLines = 1) },
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentRoute == "devices",
-                                        onClick = { navController.navigate("devices") { launchSingleTop = true } },
-                                        icon = { Icon(Icons.Default.Devices, contentDescription = null) },
-                                        label = { Text(stringResource(R.string.nav_devices), maxLines = 1) },
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentRoute == "folders",
-                                        onClick = { navController.navigate("folders") { launchSingleTop = true } },
-                                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                                        label = { Text(stringResource(R.string.nav_folders), maxLines = 1) },
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentRoute == "issues",
-                                        onClick = { navController.navigate("issues") { launchSingleTop = true } },
-                                        icon = { Icon(Icons.Default.Warning, contentDescription = null) },
-                                        label = { Text(stringResource(R.string.nav_issues), maxLines = 1) },
-                                    )
-                                }
+                            NavigationBar {
+                                NavigationBarItem(
+                                    selected = selectedTab == 0,
+                                    onClick = { selectedTab = 0 },
+                                    icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                                    label = { Text("الرئيسية") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 1,
+                                    onClick = { selectedTab = 1 },
+                                    icon = { Icon(Icons.Default.Devices, contentDescription = null) },
+                                    label = { Text("الأجهزة") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 2,
+                                    onClick = { selectedTab = 2 },
+                                    icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                                    label = { Text("المجلدات") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 3,
+                                    onClick = { selectedTab = 3 },
+                                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                    label = { Text("الإعدادات") },
+                                )
                             }
                         },
-                    ) { padding ->
-                        Box(modifier = Modifier.padding(padding)) {
-                            NavHost(
-                                navController = navController,
-                                startDestination = startRoute,
-                            ) {
-                                composable("setup") {
-                                    ServerSetupScreen(
-                                        initialInviteUri = initialDeepLink,
-                                        onConnected = {
-                                            dashboardVm.refresh()
-                                            navController.navigate("dashboard") {
-                                                popUpTo("setup") { inclusive = true }
-                                            }
-                                        },
-                                    )
-                                }
-                                composable("dashboard") {
-                                    DashboardScreen(
-                                        uiState = uiState,
-                                        updateState = updateState,
-                                        onRefresh = dashboardVm::refresh,
-                                        onFixAll = dashboardVm::fixAllHealth,
-                                        onRunDoctor = dashboardVm::runConnectionDoctor,
-                                        onSetTurboMode = dashboardVm::setTurboMode,
-                                        onDownloadUpdate = dashboardVm::downloadAndInstallUpdate,
-                                        onOpenCommandCenter = { navController.navigate("commands") },
-                                    )
-                                }
-                                composable("devices") {
-                                    DevicesScreen(
-                                        uiState = uiState,
-                                        onTogglePause = dashboardVm::toggleDevicePaused,
-                                        onUpgradeLink = dashboardVm::upgradeDeviceLink,
-                                        onSendUrgentPing = dashboardVm::sendUrgentSyncPing,
-                                        onGeneratePin = dashboardVm::generateQuickPairPin,
-                                        onJoinPin = dashboardVm::joinWithQuickPairPin,
-                                    )
-                                }
-                                composable("folders") {
-                                    FoldersScreen(
-                                        uiState = uiState,
-                                        onRescanFolder = dashboardVm::rescanFolder,
-                                        onTogglePauseFolder = dashboardVm::toggleFolderPaused,
-                                        onBrowseFolder = { fid ->
-                                            navController.navigate("browse/${android.net.Uri.encode(fid)}")
-                                        },
-                                    )
-                                }
-                                composable("browse/{folderId}") { backStackEntry ->
-                                    val fid = android.net.Uri.decode(backStackEntry.arguments?.getString("folderId").orEmpty())
-                                    FileBrowserScreen(
-                                        folderId = fid,
-                                        uiState = uiState,
-                                        onBrowse = dashboardVm::browseFolder,
-                                        onDownloadFile = dashboardVm::downloadAndOpenFile,
-                                        onCreateShareLink = dashboardVm::createShareLink,
-                                        onClearShareLink = dashboardVm::clearShareLink,
-                                        onBack = { navController.popBackStack() },
-                                    )
-                                }
-                                composable("commands") {
-                                    CommandCenterScreen(
-                                        uiState = uiState,
-                                        onAddFolder = dashboardVm::addRemoteFolder,
-                                        onJoinPin = dashboardVm::joinWithQuickPairPin,
-                                        onSetCustomBandwidth = dashboardVm::setCustomBandwidth,
-                                        onRestartServer = dashboardVm::restartServer,
-                                        onClearFeedback = dashboardVm::clearActionFeedback,
-                                    )
-                                }
-                                composable("issues") {
-                                    IssuesScreen(
-                                        uiState = uiState,
-                                        onFixAllHealth = dashboardVm::fixAllHealth,
-                                        onResolveConflict = dashboardVm::resolveConflict,
-                                    )
-                                }
-                                composable("settings") {
-                                    SettingsScreen(
-                                        servers = servers,
-                                        settings = appSettings,
-                                        updateState = updateState,
-                                        onSelectServer = dashboardVm::selectServer,
-                                        onDeleteServer = dashboardVm::deleteServer,
-                                        onUpdateServerWanUrl = dashboardVm::updateServerWanUrl,
-                                        onAddServer = { navController.navigate("setup") },
-                                        onThemeChange = dashboardVm::setThemeMode,
-                                        onLanguageChange = dashboardVm::setLanguageCode,
-                                        onPollIntervalChange = dashboardVm::setPollIntervalMinutes,
-                                        onAlertTogglesChange = dashboardVm::setAlertToggles,
-                                        onCheckUpdates = dashboardVm::checkForUpdates,
-                                        onDownloadUpdate = dashboardVm::downloadAndInstallUpdate,
-                                    )
-                                }
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                        ) {
+                            when (selectedTab) {
+                                0 -> DashboardScreen(
+                                    state = uiState,
+                                    activePath = activePath,
+                                    onRefresh = vm::refresh,
+                                    onRunDoctor = vm::runDoctor,
+                                )
+                                1 -> DevicesScreen(
+                                    devices = uiState.snapshot?.devices.orEmpty(),
+                                    onTogglePause = vm::toggleDevicePause,
+                                )
+                                2 -> FoldersScreen(
+                                    folders = uiState.snapshot?.folders.orEmpty(),
+                                    browsingFolderId = uiState.browsingFolderId,
+                                    browsingPrefix = uiState.browsingPrefix,
+                                    browseEntries = uiState.browseEntries,
+                                    browseBusy = uiState.browseBusy,
+                                    onRescan = vm::rescanFolder,
+                                    onTogglePause = vm::toggleFolderPause,
+                                    onBrowse = vm::openFolderBrowser,
+                                    onCloseBrowser = vm::closeFolderBrowser,
+                                    onDownloadFile = { fId, path -> vm.downloadAndOpenFile(context, fId, path) },
+                                    onShareFile = vm::createShareLink,
+                                )
+                                else -> SettingsScreen(
+                                    servers = servers,
+                                    themeMode = themeMode,
+                                    updateInfo = uiState.updateInfo,
+                                    updateProgress = uiState.updateProgress,
+                                    onSelectServer = vm::setActiveServer,
+                                    onSaveWanUrl = vm::updateWanUrl,
+                                    onDeleteServer = vm::deleteServer,
+                                    onAddServer = { addingServer = true },
+                                    onCheckUpdates = vm::checkForUpdates,
+                                    onInstallUpdate = vm::downloadAndInstallUpdate,
+                                    onThemeChange = vm::setThemeMode,
+                                )
                             }
                         }
                     }
@@ -258,12 +186,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun wrapLocaleContext(context: Context, languageCode: String): Context {
-        if (languageCode != "ar" && languageCode != "en") return context
-        val locale = Locale(languageCode)
-        val config = Configuration(context.resources.configuration)
-        config.setLocale(locale)
-        config.setLayoutDirection(locale)
-        return context.createConfigurationContext(config)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        deepLinkUri = intent.dataString
     }
 }

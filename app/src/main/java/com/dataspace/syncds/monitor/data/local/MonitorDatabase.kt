@@ -1,14 +1,59 @@
 package com.dataspace.syncds.monitor.data.local
 
+import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
 
-@Database(
-    entities = [ServerProfileEntity::class, AlertHistoryEntity::class],
-    version = 2,
-    exportSchema = false,
+@Entity(tableName = "server_profiles")
+data class ServerProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val lanUrl: String,
+    val wanUrl: String = "",
+    val isActive: Boolean = false,
 )
+
+@Dao
+interface ServerProfileDao {
+    @Query("SELECT * FROM server_profiles ORDER BY isActive DESC, name ASC")
+    fun observeAll(): Flow<List<ServerProfileEntity>>
+
+    @Query("SELECT * FROM server_profiles WHERE isActive = 1 LIMIT 1")
+    fun observeActive(): Flow<ServerProfileEntity?>
+
+    @Query("SELECT * FROM server_profiles WHERE isActive = 1 LIMIT 1")
+    suspend fun getActive(): ServerProfileEntity?
+
+    @Query("SELECT * FROM server_profiles WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ServerProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: ServerProfileEntity)
+
+    @Query("UPDATE server_profiles SET isActive = 0")
+    suspend fun clearActive()
+
+    @Query("UPDATE server_profiles SET isActive = 1 WHERE id = :id")
+    suspend fun markActive(id: String)
+
+    @Transaction
+    suspend fun setActive(id: String) {
+        clearActive()
+        markActive(id)
+    }
+
+    @Query("DELETE FROM server_profiles WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Database(entities = [ServerProfileEntity::class], version = 1, exportSchema = false)
 abstract class MonitorDatabase : RoomDatabase() {
-    abstract fun serverProfileDao(): ServerProfileDao
-    abstract fun alertHistoryDao(): AlertHistoryDao
+    abstract fun serverDao(): ServerProfileDao
 }

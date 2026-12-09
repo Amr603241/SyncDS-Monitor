@@ -1,0 +1,132 @@
+package com.dataspace.syncds.monitor.core.network
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Base64
+
+data class ParsedInvite(
+    val lanUrl: String = "",
+    val wanUrl: String = "",
+    val apiKey: String = "",
+    val certSha256: String? = null,
+    val name: String = "",
+)
+
+object InviteCodec {
+
+    private val defaultJson = Json { ignoreUnknownKeys = true }
+
+    fun isUnroutableHost(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return true
+        val host = runCatching {
+            val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
+            URI(withScheme).host?.lowercase()?.trim('[', ']')
+        }.getOrNull() ?: trimmed.substringBefore(":").lowercase().trim('[', ']')
+        return host.isEmpty() ||
+            host == "0.0.0.0" ||
+            host == "::" ||
+            host == "::1" ||
+            host == "localhost" ||
+            host.startsWith("127.") ||
+            host.startsWith("169.254.")
+    }
+
+    fun sanitizeUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty() || isUnroutableHost(trimmed)) return ""
+        return normalizeBaseUrl(trimmed)
+    }
+
+    fun normalizeBaseUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        require(trimmed.isNotEmpty()) { "Server URL cannot be empty" }
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+        val isPrivateIp = trimmed.startsWith("192.168.") ||
+            trimmed.startsWith("10.") ||
+            trimmed.startsWith("172.")
+        val withScheme = if (isPrivateIp) "http://$trimmed" else "https://$trimmed"
+        return if (isPrivateIp && !trimmed.contains(":")) "$withScheme:8384" else withScheme
+    }
+
+    fun isLanUrl(url: String): Boolean {
+        val host = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return host.startsWith("192.168.") || host.startsWith("172.") || host.endsWith(".local")
+    }
+
+    fun parse(raw: String, json: Json = defaultJson): ParsedInvite? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+
+        if (trimmed.startsWith("STINV1:", ignoreCase = true)) {
+            return runCatching {
+                val b64 = trimmed.substring(7).replace("\\s+".toRegex(), "")
+                    .replace('-', '+')
+                    .replace('_', '/')
+                val padded = when (b64.length % 4) {
+                    2 -> "$b64=="
+                    3 -> "$b64="
+                    else -> b64
+                }
+                val decoded = String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
+                val obj = json.parseToJsonElement(decoded).jsonObject
+                ParsedInvite(
+                    lanUrl = sanitizeUrl(obj["lanUrl"]?.jsonPrimitive?.content.orEmpty()),
+                    wanUrl = sanitizeUrl(obj["wanUrl"]?.jsonPrimitive?.content.orEmpty()),
+                    apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
+                    certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
+                    name = obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
+                )
+            }.getOrNull()
+        }
+
+        if (trimmed.startsWith("syncds://", ignoreCase = true) ||
+            (trimmed.startsWith("https://", ignoreCase = true) && trimmed.contains("/syncds/pair"))
+        ) {
+            return runCatching {
+                val query = trimmed.substringAfter("?", "")
+                val params = query.split("&").mapNotNull { part ->
+                    val idx = part.indexOf('=')
+                    if (idx <= 0) null
+                    else URLDecoder.decode(part.substring(0, idx), "UTF-8") to
+                        URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                }.toMap()
+                ParsedInvite(
+                    lanUrl = sanitizeUrl(params["url"].orEmpty()),
+                    wanUrl = sanitizeUrl(params["fallback"].orEmpty()),
+                    apiKey = params["key"].orEmpty(),
+                    certSha256 = params["cert"]?.ifBlank { null },
+                    name = params["name"].orEmpty(),
+                )
+            }.getOrNull()
+        }
+
+        if (trimmed.startsWith("{")) {
+            return runCatching {
+                val obj = json.parseToJsonElement(trimmed).jsonObject
+                ParsedInvite(
+                    lanUrl = sanitizeUrl(
+                        obj["url"]?.jsonPrimitive?.content
+                            ?: obj["lanUrl"]?.jsonPrimitive?.content.orEmpty(),
+                    ),
+                    wanUrl = sanitizeUrl(
+                        obj["fallbackUrl"]?.jsonPrimitive?.content
+                            ?: obj["wanUrl"]?.jsonPrimitive?.content.orEmpty(),
+                    ),
+                    apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
+                    certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
+                    name = obj["name"]?.jsonPrimitive?.content
+                        ?: obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
+                )
+            }.getOrNull()
+        }
+        return null
+    }
+}

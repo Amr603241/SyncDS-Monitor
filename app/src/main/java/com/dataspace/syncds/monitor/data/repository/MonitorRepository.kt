@@ -1,135 +1,130 @@
 package com.dataspace.syncds.monitor.data.repository
 
-import com.dataspace.syncds.monitor.core.security.SecureServerVault
+import android.content.Context
+import com.dataspace.syncds.monitor.core.network.ConnectionResolver
+import com.dataspace.syncds.monitor.core.network.InviteCodec
+import com.dataspace.syncds.monitor.core.network.PathKind
+import com.dataspace.syncds.monitor.core.network.UntrustedServerCertException
+import com.dataspace.syncds.monitor.core.security.VaultStorage
 import com.dataspace.syncds.monitor.data.local.ServerProfileDao
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
-import com.dataspace.syncds.monitor.data.remote.ActivityItemDto
-import com.dataspace.syncds.monitor.data.remote.AuditEntryDto
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
-import com.dataspace.syncds.monitor.data.remote.ConflictItemDto
-import com.dataspace.syncds.monitor.data.remote.ConflictResolveRequestDto
-import com.dataspace.syncds.monitor.data.remote.CreateFolderRequestDto
-import com.dataspace.syncds.monitor.data.remote.DbStatusDto
-import com.dataspace.syncds.monitor.data.remote.FleetDigestDto
-import com.dataspace.syncds.monitor.data.remote.FleetSummaryDto
-import com.dataspace.syncds.monitor.data.remote.HealthFixAllResultDto
-import com.dataspace.syncds.monitor.data.remote.HealthScoreDto
-import com.dataspace.syncds.monitor.data.remote.InviteParseRequestDto
 import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
-import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
-import com.dataspace.syncds.monitor.data.remote.PairPinResponseDto
-import com.dataspace.syncds.monitor.data.remote.SendNoteRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
-import com.dataspace.syncds.monitor.data.remote.SyncDsApiFactory
-import com.dataspace.syncds.monitor.data.remote.SystemConfigDto
-import com.dataspace.syncds.monitor.data.remote.SystemConnectionsDto
-import com.dataspace.syncds.monitor.data.remote.SystemStatusDto
-import com.dataspace.syncds.monitor.data.remote.TurboModeDto
-import com.dataspace.syncds.monitor.data.remote.UpgradeLinkRequestDto
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class ConnectionPathType { LAN, WAN, OFFLINE }
+data class DeviceItem(
+    val id: String,
+    val name: String,
+    val connected: Boolean,
+    val paused: Boolean,
+    val transport: String,
+    val address: String,
+)
+
+data class FolderItem(
+    val id: String,
+    val label: String,
+    val path: String,
+    val state: String,
+    val paused: Boolean,
+    val inSyncPct: Int,
+    val globalFiles: Long,
+    val needFiles: Long,
+    val errors: Long,
+)
 
 data class DashboardSnapshot(
-    val server: ServerProfileEntity,
-    val activePathType: ConnectionPathType = ConnectionPathType.LAN,
-    val activeUrl: String = server.baseUrl,
-    val status: SystemStatusDto,
-    val fleet: FleetSummaryDto,
-    val health: HealthScoreDto,
-    val connections: SystemConnectionsDto,
-    val config: SystemConfigDto,
-    val digest: FleetDigestDto,
-    val turboMode: TurboModeDto,
+    val serverName: String,
+    val healthScore: Int,
+    val healthStatus: String,
+    val summary: String,
+    val pathKind: PathKind?,
+    val connectedDevices: Int,
+    val totalDevices: Int,
+    val syncingFolders: Int,
+    val totalFolders: Int,
+    val inBytesTotal: Long,
+    val outBytesTotal: Long,
+    val devices: List<DeviceItem>,
+    val folders: List<FolderItem>,
 )
 
 @Singleton
 class MonitorRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val serverDao: ServerProfileDao,
-    private val vault: SecureServerVault,
-    private val apiFactory: SyncDsApiFactory,
+    private val vault: VaultStorage,
+    private val resolver: ConnectionResolver,
 ) {
-    private val preferredUrlByServer = java.util.concurrent.ConcurrentHashMap<String, String>()
+    val activePath: StateFlow<PathKind?> = resolver.activePath
 
     fun observeServers(): Flow<List<ServerProfileEntity>> = serverDao.observeAll()
+    fun observeActiveServer(): Flow<ServerProfileEntity?> = serverDao.observeActive()
 
-    suspend fun getActiveServer(): ServerProfileEntity? = serverDao.getActive()
+    suspend fun setActiveServer(id: String) {
+        serverDao.setActive(id)
+    }
 
-    suspend fun setActiveServer(serverId: String) = serverDao.setActive(serverId)
+    suspend fun updateWanUrl(serverId: String, newWanUrl: String) {
+        val existing = serverDao.getById(serverId) ?: return
+        val cleanWan = if (newWanUrl.isBlank()) "" else InviteCodec.sanitizeUrl(newWanUrl)
+        serverDao.upsert(existing.copy(wanUrl = cleanWan))
+    }
 
-    suspend fun testAndSaveServer(
+    suspend fun deleteServer(serverId: String) {
+        val wasActive = serverDao.getActive()?.id == serverId
+        serverDao.deleteById(serverId)
+        vault.deleteServerSecrets(serverId)
+        if (wasActive) {
+            val remaining = serverDao.getActive()
+            if (remaining == null) {
+                // Handled reactively by observeActiveServer -> switches to ConnectScreen.
+            }
+        }
+    }
+
+    suspend fun connectAndSave(
         name: String,
-        baseUrl: String,
+        lanUrl: String,
+        wanUrl: String,
         apiKey: String,
-        fallbackUrl: String = "",
         pinnedFingerprint: String? = null,
     ): ServerProfileEntity {
-        val sanitizedFallback = SyncDsApiFactory.sanitizeUrl(fallbackUrl)
-        val sanitizedPrimary = SyncDsApiFactory.sanitizeUrl(baseUrl).ifBlank { sanitizedFallback }
-        if (sanitizedPrimary.isBlank()) {
-            throw java.io.IOException("لا يوجد عنوان خادم صالح للاتصال (تم تجاهل العنوان غير القابل للتوجيه).")
-        }
-        val cleanUrl = sanitizedPrimary
-        val cleanFallback = if (sanitizedFallback == cleanUrl) "" else sanitizedFallback
-        val lanTimeoutMs = if (cleanFallback.isNotBlank() && classifyPath(cleanUrl) == ConnectionPathType.LAN) 1500L else 5000L
-
-        var usedUrl = cleanUrl
-        val status = try {
-            try {
-                val api = apiFactory.create(
-                    baseUrl = cleanUrl,
-                    apiKeyOverride = apiKey,
-                    pinnedFingerprintOverride = pinnedFingerprint,
-                    connectTimeoutMs = lanTimeoutMs,
-                )
-                api.getSystemStatus()
-            } catch (ex: java.io.IOException) {
-                if (cleanUrl.startsWith("http://")) {
-                    val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
-                    val httpsApi = apiFactory.create(
-                        baseUrl = httpsUrl,
-                        apiKeyOverride = apiKey,
-                        pinnedFingerprintOverride = pinnedFingerprint,
-                        connectTimeoutMs = lanTimeoutMs,
-                    )
-                    usedUrl = httpsUrl
-                    httpsApi.getSystemStatus()
-                } else {
-                    throw ex
-                }
-            }
-        } catch (lanErr: java.io.IOException) {
-            if (cleanFallback.isNotBlank()) {
-                val wanApi = apiFactory.create(
-                    baseUrl = cleanFallback,
-                    apiKeyOverride = apiKey,
-                    pinnedFingerprintOverride = pinnedFingerprint,
-                    connectTimeoutMs = 5000L,
-                )
-                usedUrl = cleanFallback
-                wanApi.getSystemStatus()
-            } else {
-                throw lanErr
-            }
-        }
+        val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
+        val cleanWan = InviteCodec.sanitizeUrl(wanUrl)
+        val result = resolver.raceConnect(
+            lanUrl = cleanLan,
+            wanUrl = cleanWan,
+            apiKey = apiKey,
+            pinnedFingerprint = pinnedFingerprint,
+            block = { svc, _ -> svc.getSystemStatus() },
+        )
 
         val id = UUID.randomUUID().toString()
-        vault.saveApiKey(id, apiKey)
+        vault.saveApiKey(id, apiKey.trim())
         if (!pinnedFingerprint.isNullOrBlank()) {
             vault.saveCertFingerprint(id, pinnedFingerprint)
         }
-        val savedBaseUrl = if (usedUrl == cleanFallback) cleanUrl else usedUrl
-        preferredUrlByServer[id] = usedUrl
+        val finalLan = cleanLan.ifBlank { if (InviteCodec.isLanUrl(result.url)) result.url else "" }
+        val finalWan = cleanWan.ifBlank { if (!InviteCodec.isLanUrl(result.url)) result.url else "" }
         val entity = ServerProfileEntity(
             id = id,
-            name = name.ifBlank { status.myID.take(7) },
-            baseUrl = savedBaseUrl,
-            fallbackUrl = cleanFallback,
+            name = name.ifBlank { result.value.myID.take(7) },
+            lanUrl = finalLan,
+            wanUrl = finalWan,
             isActive = true,
         )
         serverDao.upsert(entity)
@@ -138,330 +133,207 @@ class MonitorRepository @Inject constructor(
     }
 
     suspend fun pairWithPin(
-        baseUrl: String,
+        candidateUrls: List<String>,
         pin: String,
         name: String = "",
-        fallbackUrl: String = "",
+        extraWanUrl: String = "",
         pinnedFingerprint: String? = null,
     ): ServerProfileEntity {
-        val cleanUrl = SyncDsApiFactory.sanitizeUrl(baseUrl)
-        if (cleanUrl.isBlank()) {
-            throw java.io.IOException("عنوان الخادم غير صالح أو غير قابل للتوجيه من الهاتف.")
+        val sanitized = candidateUrls.mapNotNull { InviteCodec.sanitizeUrl(it).takeIf(String::isNotBlank) }.distinct()
+        if (sanitized.isEmpty()) {
+            throw IOException("لم يُعثر على خادم Sync DS. أدخل رابط النفق الخارجي أو تأكد من الشبكة المحلية.")
         }
-        var capturedCertFp = pinnedFingerprint
 
-        suspend fun callPair(url: String, fp: String?): Pair<String, com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto> {
+        var lastErr: Throwable? = null
+        for (base in sanitized) {
+            var capturedFp = pinnedFingerprint
+            try {
+                val (resolvedUrl, pairResp) = callPairWithTofuFallback(base, pin, pinnedFingerprint) { leafFp ->
+                    capturedFp = leafFp
+                }
+                val respLan = InviteCodec.sanitizeUrl(pairResp.lanUrl)
+                val respWan = InviteCodec.sanitizeUrl(pairResp.wanUrl)
+                    .ifBlank { InviteCodec.sanitizeUrl(extraWanUrl) }
+                    .ifBlank { if (!InviteCodec.isLanUrl(resolvedUrl) && resolvedUrl != respLan) resolvedUrl else "" }
+                val finalCert = pairResp.tlsCertSha256.ifBlank { capturedFp.orEmpty() }.ifBlank { null }
+
+                return connectAndSave(
+                    name = name.ifBlank { pairResp.deviceName },
+                    lanUrl = respLan.ifBlank { if (InviteCodec.isLanUrl(resolvedUrl)) resolvedUrl else "" },
+                    wanUrl = respWan,
+                    apiKey = pairResp.apiKey,
+                    pinnedFingerprint = finalCert,
+                )
+            } catch (certEx: UntrustedServerCertException) {
+                throw certEx
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        throw lastErr ?: IOException("فشل الاقتران برمز الـ 6 أرقام.")
+    }
+
+    private suspend fun callPairWithTofuFallback(
+        url: String,
+        pin: String,
+        pinnedFp: String?,
+        onLeafCaptured: (String) -> Unit,
+    ): Pair<String, com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto> {
+        suspend fun attempt(targetUrl: String): com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto {
             return try {
-                val api = apiFactory.create(baseUrl = url, apiKeyOverride = "", pinnedFingerprintOverride = fp)
-                url to api.postMonitorPair(MonitorPairRequestDto(pin = pin))
-            } catch (certEx: com.dataspace.syncds.monitor.core.network.UntrustedServerCertException) {
-                if (fp != null) throw certEx
-                // During 6-digit PIN pairing, temporarily accept the leaf TLS cert and verify it against the returned bundle.
-                val leafFp = certEx.sha256Fingerprint
-                val pinnedApi = apiFactory.create(baseUrl = url, apiKeyOverride = "", pinnedFingerprintOverride = leafFp)
-                val resp = pinnedApi.postMonitorPair(MonitorPairRequestDto(pin = pin))
+                resolver.buildService(targetUrl, apiKey = null, pinnedFingerprint = pinnedFp, connectTimeoutMs = 3000L)
+                    .postMonitorPair(MonitorPairRequestDto(pin))
+            } catch (certEx: UntrustedServerCertException) {
+                if (pinnedFp != null) throw certEx
+                val leaf = certEx.sha256Fingerprint
+                val resp = resolver.buildService(targetUrl, apiKey = null, pinnedFingerprint = leaf, connectTimeoutMs = 3000L)
+                    .postMonitorPair(MonitorPairRequestDto(pin))
                 if (resp.tlsCertSha256.isNotBlank() &&
-                    SecureServerVault.normalizeFingerprint(resp.tlsCertSha256) != SecureServerVault.normalizeFingerprint(leafFp)
+                    VaultStorage.normalizeFingerprint(resp.tlsCertSha256) != VaultStorage.normalizeFingerprint(leaf)
                 ) {
                     throw certEx
                 }
-                capturedCertFp = leafFp
-                url to resp
+                onLeafCaptured(leaf)
+                resp
             }
         }
 
-        val (resolvedUrl, pairResp) = try {
-            callPair(cleanUrl, pinnedFingerprint)
-        } catch (ex: java.io.IOException) {
-            if (cleanUrl.startsWith("http://")) {
-                val httpsUrl = "https://" + cleanUrl.removePrefix("http://")
-                callPair(httpsUrl, pinnedFingerprint)
+        return try {
+            url to attempt(url)
+        } catch (ex: IOException) {
+            if (url.startsWith("http://", ignoreCase = true)) {
+                val httpsUrl = "https://" + url.substring(7)
+                httpsUrl to attempt(httpsUrl)
             } else {
                 throw ex
             }
         }
-        val cleanLan = SyncDsApiFactory.sanitizeUrl(pairResp.lanUrl)
-        val cleanWan = SyncDsApiFactory.sanitizeUrl(pairResp.wanUrl)
-        val cleanFallbackInput = SyncDsApiFactory.sanitizeUrl(fallbackUrl)
-        val targetUrl = cleanLan.ifBlank { resolvedUrl }
-        val targetFallback = cleanWan
-            .ifBlank { cleanFallbackInput }
-            .ifBlank { if (resolvedUrl != targetUrl) resolvedUrl else "" }
-        val targetCert = pairResp.tlsCertSha256.ifBlank { capturedCertFp.orEmpty() }.ifBlank { null }
-        return testAndSaveServer(
-            name = name.ifBlank { pairResp.deviceName },
-            baseUrl = targetUrl,
-            apiKey = pairResp.apiKey,
-            fallbackUrl = targetFallback,
-            pinnedFingerprint = targetCert,
-        )
     }
 
-    suspend fun updateServerWanUrl(serverId: String, fallbackUrl: String) {
-        val srv = serverDao.getAllOnce().firstOrNull { it.id == serverId } ?: return
-        val cleanFallback = if (fallbackUrl.isBlank()) "" else SyncDsApiFactory.normalizeBaseUrl(fallbackUrl)
-        serverDao.upsert(srv.copy(fallbackUrl = cleanFallback))
-    }
-
-    private suspend fun <T> withFailover(
-        server: ServerProfileEntity,
-        block: suspend (com.dataspace.syncds.monitor.data.remote.SyncDsApiService, String, ConnectionPathType) -> T,
-    ): T {
-        val sticky = preferredUrlByServer[server.id]
-        val hasFallback = server.fallbackUrl.isNotBlank()
-        val firstUrl = if (hasFallback && sticky == server.fallbackUrl) server.fallbackUrl else server.baseUrl
-        val secondUrl = if (firstUrl == server.baseUrl) server.fallbackUrl else server.baseUrl
-        val firstTimeoutMs = if (hasFallback && classifyPath(firstUrl) == ConnectionPathType.LAN) 1500L else 5000L
-
-        val firstApi = apiFactory.create(
-            baseUrl = firstUrl,
-            serverId = server.id,
-            connectTimeoutMs = firstTimeoutMs,
-        )
-        return try {
-            val res = block(firstApi, firstUrl, classifyPath(firstUrl))
-            preferredUrlByServer[server.id] = firstUrl
-            res
-        } catch (firstErr: Throwable) {
-            if (secondUrl.isNotBlank() && secondUrl != firstUrl) {
-                val secondTimeoutMs = if (classifyPath(secondUrl) == ConnectionPathType.LAN) 1500L else 5000L
-                val secondApi = apiFactory.create(
-                    baseUrl = secondUrl,
-                    serverId = server.id,
-                    connectTimeoutMs = secondTimeoutMs,
-                )
-                val res = block(secondApi, secondUrl, classifyPath(secondUrl))
-                preferredUrlByServer[server.id] = secondUrl
-                res
-            } else {
-                throw firstErr
-            }
-        }
-    }
-
-    private fun classifyPath(url: String): ConnectionPathType {
-        val lower = url.lowercase()
-        val isLan = lower.contains("192.168.") ||
-            lower.contains("10.") ||
-            lower.contains("172.") ||
-            lower.contains("127.0.0.1") ||
-            lower.contains("localhost") ||
-            lower.contains(".local")
-        return if (isLan) ConnectionPathType.LAN else ConnectionPathType.WAN
-    }
-
-    suspend fun fetchDashboardSnapshot(server: ServerProfileEntity): DashboardSnapshot = withFailover(server) { api, usedUrl, pathType ->
+    suspend fun fetchDashboard(): DashboardSnapshot = withActiveServer { srv ->
         coroutineScope {
-            val statusD = async { api.getSystemStatus() }
-            val fleetD = async { api.getFleetSummary() }
-            val healthD = async { api.getHealthScore() }
-            val connD = async { api.getConnections() }
-            val cfgD = async { api.getConfig() }
-            val digestD = async { runCatching { api.getFleetDigest("daily") }.getOrDefault(FleetDigestDto()) }
-            val turboD = async { runCatching { api.getTurboMode() }.getOrDefault(TurboModeDto()) }
+            val statusDef = async { execute(srv) { it.getSystemStatus() } }
+            val connDef = async { execute(srv) { it.getConnections() } }
+            val cfgDef = async { execute(srv) { it.getConfig() } }
+            val healthDef = async { runCatching { execute(srv) { it.getHealthDiagnostics() } }.getOrNull() }
 
-            val fleet = fleetD.await()
-            val health = healthD.await()
-            serverDao.upsert(
-                server.copy(
-                    lastHealthScore = health.score,
-                    lastOfflineCount = fleet.disconnectedCount,
-                    lastConflictCount = fleet.conflictCount,
-                    lastSyncedAtMs = System.currentTimeMillis(),
-                ),
-            )
+            val status = statusDef.await()
+            val conns = connDef.await()
+            val cfg = cfgDef.await()
+            val health = healthDef.await()
+
+            val devices = cfg.devices
+                .filter { it.deviceID != status.myID }
+                .map { dev ->
+                    val c = conns.connections[dev.deviceID]
+                    val transport = when {
+                        c == null || !c.connected -> "Offline"
+                        c.type.contains("relay", ignoreCase = true) -> "Relay"
+                        c.type.contains("quic", ignoreCase = true) -> "QUIC Direct"
+                        else -> "Direct"
+                    }
+                    DeviceItem(
+                        id = dev.deviceID,
+                        name = dev.name.ifBlank { dev.deviceID.take(7) },
+                        connected = c?.connected == true,
+                        paused = dev.paused,
+                        transport = transport,
+                        address = c?.address.orEmpty(),
+                    )
+                }
+
+            val folderStatuses = cfg.folders.map { folder ->
+                async {
+                    val st = runCatching { execute(srv) { it.getFolderStatus(folder.id) } }.getOrNull()
+                    val pct = if (st != null && st.globalBytes > 0) {
+                        ((st.inSyncBytes * 100) / st.globalBytes).toInt().coerceIn(0, 100)
+                    } else if (st?.state == "idle" && st.needFiles == 0L) 100 else 0
+                    FolderItem(
+                        id = folder.id,
+                        label = folder.label.ifBlank { folder.id },
+                        path = folder.path,
+                        state = st?.state ?: if (folder.paused) "paused" else "unknown",
+                        paused = folder.paused,
+                        inSyncPct = pct,
+                        globalFiles = st?.globalFiles ?: 0L,
+                        needFiles = st?.needFiles ?: 0L,
+                        errors = st?.errors ?: 0L,
+                    )
+                }
+            }.awaitAll()
+
             DashboardSnapshot(
-                server = server,
-                activePathType = pathType,
-                activeUrl = usedUrl,
-                status = statusD.await(),
-                fleet = fleet,
-                health = health,
-                connections = connD.await(),
-                config = cfgD.await(),
-                digest = digestD.await(),
-                turboMode = turboD.await(),
+                serverName = srv.name,
+                healthScore = health?.overallScore ?: 100,
+                healthStatus = health?.status ?: "healthy",
+                summary = health?.summary ?: "",
+                pathKind = activePath.value,
+                connectedDevices = devices.count { it.connected },
+                totalDevices = devices.size,
+                syncingFolders = folderStatuses.count { it.state == "syncing" || it.needFiles > 0 },
+                totalFolders = folderStatuses.size,
+                inBytesTotal = conns.total.inBytesTotal,
+                outBytesTotal = conns.total.outBytesTotal,
+                devices = devices,
+                folders = folderStatuses,
             )
         }
     }
 
-    private suspend fun ensureAdminUnlocked(api: com.dataspace.syncds.monitor.data.remote.SyncDsApiService) {
-        val lock = runCatching { api.getLockStatus() }.getOrNull() ?: return
-        if (lock.locked || lock.role.equals("viewer", ignoreCase = true)) {
-            error("واجهة Sync DS مقفلة أو بوضع المشاهد فقط؛ افتح القفل بحساب Admin أولاً.")
-        }
+    suspend fun runDoctorFixAll(): String = withActiveServer { srv ->
+        val report = execute(srv) { it.postDoctorFixAll() }
+        report.summary.ifBlank { "تم فحص وإصلاح ${report.repairedCount} عنصر" }
     }
 
-    suspend fun fixAllHealth(server: ServerProfileEntity): HealthFixAllResultDto =
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postHealthFixAll()
-        }
-
-    suspend fun setDevicePaused(server: ServerProfileEntity, deviceId: String, paused: Boolean) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            if (paused) api.postPauseDevice(deviceId) else api.postResumeDevice(deviceId)
-        }
+    suspend fun setDevicePaused(deviceId: String, paused: Boolean) = withActiveServer { srv ->
+        execute(srv) { it.patchDevice(deviceId, mapOf("paused" to paused)) }
     }
 
-    suspend fun upgradeDeviceLink(server: ServerProfileEntity, deviceId: String) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postUpgradeDeviceLink(UpgradeLinkRequestDto(deviceID = deviceId))
-        }
+    suspend fun setFolderPaused(folderId: String, paused: Boolean) = withActiveServer { srv ->
+        execute(srv) { it.patchFolder(folderId, mapOf("paused" to paused)) }
     }
 
-    suspend fun generateQuickPairPin(server: ServerProfileEntity): PairPinResponseDto =
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postGeneratePairPin()
-        }
-
-    suspend fun joinWithQuickPairPin(server: ServerProfileEntity, pin: String, hostHint: String = "") {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postPairJoin(PairJoinRequestDto(pin = pin.trim(), hostHint = hostHint.trim()))
-        }
+    suspend fun rescanFolder(folderId: String) = withActiveServer { srv ->
+        execute(srv) { it.rescanFolder(folderId) }
     }
 
-    suspend fun deleteServer(serverId: String) {
-        vault.removeServerSecrets(serverId)
-        serverDao.deleteById(serverId)
-        val remaining = serverDao.getAllOnce()
-        if (remaining.isNotEmpty() && remaining.none { it.isActive }) {
-            serverDao.setActive(remaining.first().id)
-        }
+    suspend fun browseFolder(folderId: String, prefix: String = ""): List<BrowseEntryDto> = withActiveServer { srv ->
+        execute(srv) { it.browseFolder(folderId = folderId, levels = 1, prefix = prefix) }
     }
 
-    suspend fun fetchFolderStatuses(
-        server: ServerProfileEntity,
-        folderIds: List<String>,
-    ): Map<String, DbStatusDto> = coroutineScope {
-        val api = apiFactory.create(server.baseUrl, serverId = server.id)
-        folderIds.associateWith { fid ->
-            async { runCatching { api.getDbStatus(fid) }.getOrDefault(DbStatusDto()) }
-        }.mapValues { it.value.await() }
-    }
-
-    suspend fun rescanFolder(server: ServerProfileEntity, folderId: String) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postDbScan(folderId)
-        }
-    }
-
-    suspend fun fetchConflicts(server: ServerProfileEntity): List<ConflictItemDto> =
-        withFailover(server) { api, _, _ -> api.getConflicts().conflicts }
-
-    suspend fun resolveConflict(
-        server: ServerProfileEntity,
-        folderId: String,
-        conflictPath: String,
-        strategy: String,
-    ) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postResolveConflict(
-                ConflictResolveRequestDto(
-                    folderID = folderId,
-                    conflictPath = conflictPath,
-                    strategy = strategy,
-                ),
-            )
-        }
-    }
-
-    suspend fun fetchActivity(server: ServerProfileEntity): List<ActivityItemDto> =
-        withFailover(server) { api, _, _ -> api.getActivity(50).items }
-
-    suspend fun fetchAudit(server: ServerProfileEntity): List<AuditEntryDto> =
-        withFailover(server) { api, _, _ -> api.getAudit(50).entries }
-
-    suspend fun setTurboMode(server: ServerProfileEntity, mode: String): TurboModeDto =
-        withFailover(server) { api, _, _ -> api.postTurboMode(mapOf("mode" to mode)) }
-
-    suspend fun runConnectionDoctor(server: ServerProfileEntity) {
-        withFailover(server) { api, _, _ ->
-            runCatching { api.postDiagnosticsAutoFix() }
-            runCatching { api.postHealthFixAll() }
-        }
-    }
-
-    suspend fun sendUrgentSyncPing(server: ServerProfileEntity, deviceId: String, message: String) {
-        withFailover(server) { api, _, _ ->
-            api.postSendNote(SendNoteRequestDto(deviceID = deviceId, message = message, urgent = true))
-        }
-    }
-
-    suspend fun parseSmartInviteOnServer(server: ServerProfileEntity, token: String) =
-        withFailover(server) { api, _, _ -> api.postParseInvite(InviteParseRequestDto(token)) }
-
-    suspend fun browseFolder(server: ServerProfileEntity, folderId: String, prefix: String): List<BrowseEntryDto> =
-        withFailover(server) { api, _, _ -> api.getDbBrowse(folderId = folderId, prefix = prefix, levels = 1) }
-
-    suspend fun downloadFileToCache(
-        server: ServerProfileEntity,
-        folderId: String,
-        relPath: String,
-        fileName: String,
-        cacheDir: java.io.File,
-    ): java.io.File = withFailover(server) { api, _, _ ->
-        ensureAdminUnlocked(api)
-        val dir = java.io.File(cacheDir, "downloads").apply { mkdirs() }
-        val outFile = java.io.File(dir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-        api.downloadFile(folderId, relPath).byteStream().use { input ->
-            outFile.outputStream().use { output ->
-                input.copyTo(output)
+    suspend fun downloadRemoteFile(folderId: String, relativePath: String): File = withActiveServer { srv ->
+        withContext(Dispatchers.IO) {
+            val safeName = relativePath.substringAfterLast('/').ifBlank { "file.bin" }
+            val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
+            val outFile = File(dir, safeName)
+            val body = execute(srv) { it.downloadFile(folderId, relativePath) }
+            body.byteStream().use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
             }
-        }
-        outFile
-    }
-
-    suspend fun createShareLink(
-        server: ServerProfileEntity,
-        folderId: String,
-        relPath: String,
-        ttlMinutes: Int = 60,
-        password: String = "",
-    ): String = withFailover(server) { api, usedUrl, _ ->
-        ensureAdminUnlocked(api)
-        val resp = api.postCreateShareLink(
-            ShareLinkRequestDto(folder = folderId, path = relPath, ttlMinutes = ttlMinutes, password = password),
-        )
-        usedUrl.trimEnd('/') + resp.urlPath
-    }
-
-    suspend fun setFolderPaused(server: ServerProfileEntity, folderId: String, paused: Boolean) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.patchFolderPaused(folderId, mapOf("paused" to paused))
+            outFile
         }
     }
 
-    suspend fun addRemoteFolder(server: ServerProfileEntity, id: String, label: String, path: String) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postAddFolder(CreateFolderRequestDto(id = id.trim(), label = label.trim(), path = path.trim()))
-        }
+    suspend fun createShareLink(folderId: String, relativePath: String): String = withActiveServer { srv ->
+        val res = execute(srv) { it.createShareLink(ShareLinkRequestDto(folder = folderId, path = relativePath)) }
+        val base = (if (activePath.value == PathKind.WAN && srv.wanUrl.isNotBlank()) srv.wanUrl else srv.lanUrl)
+            .ifBlank { srv.wanUrl }
+            .trimEnd('/')
+        if (res.url.startsWith("http")) res.url else "$base${res.url}"
     }
 
-    suspend fun setCustomBandwidth(server: ServerProfileEntity, mode: String, maxSendKbps: Int, maxRecvKbps: Int): TurboModeDto =
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postTurboMode(
-                mapOf(
-                    "mode" to mode,
-                    "maxSendKbps" to maxSendKbps.toString(),
-                    "maxRecvKbps" to maxRecvKbps.toString(),
-                ),
-            )
-        }
-
-    suspend fun restartServer(server: ServerProfileEntity) {
-        withFailover(server) { api, _, _ ->
-            ensureAdminUnlocked(api)
-            api.postSystemRestart()
-        }
+    private suspend fun <T> withActiveServer(block: suspend (ServerProfileEntity) -> T): T {
+        val srv = serverDao.getActive() ?: throw IOException("لا يوجد خادم نشط")
+        return block(srv)
     }
+
+    private suspend fun <T> execute(
+        srv: ServerProfileEntity,
+        block: suspend (com.dataspace.syncds.monitor.data.remote.SyncDsApiService) -> T,
+    ): T = resolver.executeWithFailover(
+        serverId = srv.id,
+        lanUrl = srv.lanUrl,
+        wanUrl = srv.wanUrl,
+        block = block,
+    )
 }

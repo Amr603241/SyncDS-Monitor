@@ -11,116 +11,56 @@ import retrofit2.http.Streaming
 
 interface SyncDsApiService {
 
+    @POST("rest/noauth/monitor/pair")
+    suspend fun postMonitorPair(@Body body: MonitorPairRequestDto): MonitorPairResponseDto
+
     @GET("rest/system/status")
     suspend fun getSystemStatus(): SystemStatusDto
 
-    @GET("rest/system/version")
-    suspend fun getSystemVersion(): SystemVersionDto
-
-    @GET("rest/syncds/fleet/summary")
-    suspend fun getFleetSummary(): FleetSummaryDto
-
-    @GET("rest/syncds/health/score")
-    suspend fun getHealthScore(): HealthScoreDto
-
-    @POST("rest/syncds/health/fix-all")
-    suspend fun postHealthFixAll(): HealthFixAllResultDto
-
     @GET("rest/system/connections")
-    suspend fun getConnections(): SystemConnectionsDto
+    suspend fun getConnections(): ConnectionsResponseDto
 
-    @GET("rest/syncds/transfers/live")
-    suspend fun getLiveTransfers(): LiveTransfersDto
+    @GET("rest/syncds/health/diagnostics")
+    suspend fun getHealthDiagnostics(): HealthDiagnosticsDto
 
-    @GET("rest/system/config")
-    suspend fun getConfig(): SystemConfigDto
+    @POST("rest/syncds/doctor/fix-all")
+    suspend fun postDoctorFixAll(): DoctorReportDto
+
+    @GET("rest/config")
+    suspend fun getConfig(): ConfigDto
 
     @GET("rest/db/status")
-    suspend fun getDbStatus(@Query("folder") folderId: String): DbStatusDto
+    suspend fun getFolderStatus(@Query("folder") folderId: String): FolderStatusDto
 
     @POST("rest/db/scan")
-    suspend fun postDbScan(@Query("folder") folderId: String)
+    suspend fun rescanFolder(@Query("folder") folderId: String)
 
-    @POST("rest/system/pause")
-    suspend fun postPauseDevice(@Query("device") deviceId: String)
+    @PATCH("rest/config/folders/{id}")
+    suspend fun patchFolder(
+        @Path("id") folderId: String,
+        @Body body: Map<String, Boolean>,
+    )
 
-    @POST("rest/system/resume")
-    suspend fun postResumeDevice(@Query("device") deviceId: String)
-
-    @POST("rest/syncds/devices/upgrade-link")
-    suspend fun postUpgradeDeviceLink(@Body req: UpgradeLinkRequestDto)
-
-    @GET("rest/syncds/turbo-mode")
-    suspend fun getTurboMode(): TurboModeDto
-
-    @POST("rest/syncds/turbo-mode")
-    suspend fun postTurboMode(@Body body: Map<String, String>): TurboModeDto
-
-    @GET("rest/system/conflicts")
-    suspend fun getConflicts(@Query("folder") folderId: String? = null): ConflictsResponseDto
-
-    @POST("rest/system/conflicts/resolve")
-    suspend fun postResolveConflict(@Body req: ConflictResolveRequestDto)
-
-    @GET("rest/system/activity")
-    suspend fun getActivity(@Query("limit") limit: Int = 50): ActivityResponseDto
-
-    @GET("rest/syncds/audit")
-    suspend fun getAudit(@Query("limit") limit: Int = 50): AuditListDto
-
-    @GET("rest/syncds/reports/digest")
-    suspend fun getFleetDigest(@Query("period") period: String = "daily"): FleetDigestDto
-
-    @GET("rest/noauth/lock")
-    suspend fun getLockStatus(): LockStatusDto
-
-    @POST("rest/syncds/pair/pin")
-    suspend fun postGeneratePairPin(@Body body: Map<String, List<String>> = emptyMap()): PairPinResponseDto
-
-    @POST("rest/syncds/pair/join")
-    suspend fun postPairJoin(@Body req: PairJoinRequestDto)
-
-    @POST("rest/syncds/diagnostics/auto-fix")
-    suspend fun postDiagnosticsAutoFix()
-
-    @POST("rest/syncds/notes/send")
-    suspend fun postSendNote(@Body req: SendNoteRequestDto)
-
-    @POST("rest/system/invite/parse")
-    suspend fun postParseInvite(@Body req: InviteParseRequestDto): InviteParseResponseDto
-
-    @POST("rest/noauth/monitor/pair")
-    suspend fun postMonitorPair(@Body req: MonitorPairRequestDto): MonitorPairResponseDto
+    @PATCH("rest/config/devices/{id}")
+    suspend fun patchDevice(
+        @Path("id") deviceId: String,
+        @Body body: Map<String, Boolean>,
+    )
 
     @GET("rest/db/browse")
-    suspend fun getDbBrowse(
+    suspend fun browseFolder(
         @Query("folder") folderId: String,
-        @Query("prefix") prefix: String = "",
         @Query("levels") levels: Int = 1,
+        @Query("prefix") prefix: String = "",
     ): List<BrowseEntryDto>
 
     @Streaming
     @GET("rest/syncds/fs/download")
     suspend fun downloadFile(
         @Query("folder") folderId: String,
-        @Query("path") path: String,
+        @Query("path") relativePath: String,
     ): ResponseBody
 
     @POST("rest/syncds/share/link")
-    suspend fun postCreateShareLink(@Body req: ShareLinkRequestDto): ShareLinkResponseDto
-
-    @POST("rest/config/folders")
-    suspend fun postAddFolder(@Body req: CreateFolderRequestDto)
-
-    @PATCH("rest/config/folders/{id}")
-    suspend fun patchFolderPaused(
-        @Path("id") folderId: String,
-        @Body body: Map<String, Boolean>,
-    )
-
-    @POST("rest/system/restart")
-    suspend fun postSystemRestart()
-
-    @POST("rest/system/shutdown")
-    suspend fun postSystemShutdown()
+    suspend fun createShareLink(@Body body: ShareLinkRequestDto): ShareLinkResponseDto
 }
