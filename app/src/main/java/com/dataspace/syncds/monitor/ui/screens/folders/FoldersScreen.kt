@@ -32,6 +32,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.repository.FolderItem
+import com.dataspace.syncds.monitor.ui.components.DotState
+import com.dataspace.syncds.monitor.ui.components.LiveStatusDot
 import com.dataspace.syncds.monitor.ui.components.LtrText
 import com.dataspace.syncds.monitor.ui.components.SectionCard
 import com.dataspace.syncds.monitor.ui.components.StatusPill
@@ -76,8 +78,21 @@ fun FoldersScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(folder.label, style = MaterialTheme.typography.titleMedium)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LiveStatusDot(
+                                    state = when {
+                                        folder.paused -> DotState.MUTED
+                                        folder.errors > 0 -> DotState.WARN
+                                        folder.state == "syncing" -> DotState.ACTIVE
+                                        else -> DotState.HEALTHY
+                                    },
+                                )
+                                Text(folder.label, style = MaterialTheme.typography.titleMedium)
+                            }
                             LtrText(
                                 text = folder.path,
                                 style = MaterialTheme.typography.bodySmall,

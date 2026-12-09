@@ -11,6 +11,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -85,14 +92,76 @@ fun SectionCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
+        )
+    }
+}
+
+enum class DotState { HEALTHY, ACTIVE, WARN, MUTED }
+
+@Composable
+fun LiveStatusDot(state: DotState, modifier: Modifier = Modifier) {
+    val color = when (state) {
+        DotState.HEALTHY -> Color(0xFF22C55E)
+        DotState.ACTIVE -> Color(0xFF3B82F6)
+        DotState.WARN -> Color(0xFFF59E0B)
+        DotState.MUTED -> Color(0xFF64748B)
+    }
+    Box(
+        modifier = modifier
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+@Composable
+fun HealthRingGauge(
+    score: Int,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = score.coerceIn(0, 100)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val activeColor = when {
+        clamped >= 80 -> Color(0xFF22C55E)
+        clamped >= 50 -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.error
+    }
+    Box(
+        modifier = modifier.size(64.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(
+                color = trackColor,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = stroke,
+            )
+            drawArc(
+                color = activeColor,
+                startAngle = -90f,
+                sweepAngle = 360f * (clamped / 100f),
+                useCenter = false,
+                style = stroke,
+            )
+        }
+        Text(
+            text = "$clamped%",
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
         )
     }
 }
@@ -104,13 +173,13 @@ fun StatusPill(
     contentColor: Color,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(8.dp),
         color = containerColor,
     ) {
         Text(
             text = text,
             color = contentColor,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }

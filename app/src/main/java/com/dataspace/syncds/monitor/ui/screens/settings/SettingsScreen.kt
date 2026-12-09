@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -30,6 +31,8 @@ import com.dataspace.syncds.monitor.BuildConfig
 import com.dataspace.syncds.monitor.core.security.ThemeMode
 import com.dataspace.syncds.monitor.core.update.AppUpdateInfo
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
+import com.dataspace.syncds.monitor.ui.components.DotState
+import com.dataspace.syncds.monitor.ui.components.LiveStatusDot
 import com.dataspace.syncds.monitor.ui.components.LtrText
 import com.dataspace.syncds.monitor.ui.components.SectionCard
 
@@ -69,8 +72,14 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(srv.name, style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LiveStatusDot(state = if (srv.isActive) DotState.HEALTHY else DotState.MUTED)
+                            Text(srv.name, style = MaterialTheme.typography.titleMedium)
+                        }
                         if (srv.lanUrl.isNotBlank()) {
                             LtrText("LAN: ${srv.lanUrl}", style = MaterialTheme.typography.bodySmall)
                         }

@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.dataspace.syncds.monitor.data.repository.DeviceItem
+import com.dataspace.syncds.monitor.ui.components.DotState
+import com.dataspace.syncds.monitor.ui.components.LiveStatusDot
 import com.dataspace.syncds.monitor.ui.components.LtrText
 import com.dataspace.syncds.monitor.ui.components.SectionCard
 import com.dataspace.syncds.monitor.ui.components.StatusPill
@@ -48,8 +50,20 @@ fun DevicesScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(dev.name, style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LiveStatusDot(
+                                state = when {
+                                    dev.paused -> DotState.WARN
+                                    dev.connected -> DotState.HEALTHY
+                                    else -> DotState.MUTED
+                                },
+                            )
+                            Text(dev.name, style = MaterialTheme.typography.titleMedium)
+                        }
                         LtrText(
                             text = dev.address.ifBlank { dev.id.take(15) },
                             style = MaterialTheme.typography.bodySmall,

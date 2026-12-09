@@ -9,50 +9,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.dataspace.syncds.monitor.core.security.ThemeMode
 
-private val AccentBlue = Color(0xFF0A84FF)
-private val SuccessGreen = Color(0xFF30D158)
+private val AccentCobalt = Color(0xFF2563EB)
+private val AccentCobaltDark = Color(0xFF3B82F6)
+private val StatusGreen = Color(0xFF22C55E)
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0066CC),
+    primary = AccentCobalt,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE5F1FF),
-    onPrimaryContainer = Color(0xFF003366),
-    secondary = Color(0xFF1B873F),
-    background = Color(0xFFF5F6F8),
-    onBackground = Color(0xFF111418),
-    surface = Color.White,
-    onSurface = Color(0xFF111418),
-    surfaceVariant = Color(0xFFECEEF2),
-    onSurfaceVariant = Color(0xFF5C6470),
-    outline = Color(0xFFDDE1E8),
-    error = Color(0xFFD92D20),
-    errorContainer = Color(0xFFFEE4E2),
-    onErrorContainer = Color(0xFF7A271A),
+    primaryContainer = Color(0xFFEFF4FF),
+    onPrimaryContainer = Color(0xFF1E3A8A),
+    secondary = Color(0xFF16A34A),
+    background = Color(0xFFF6F7F9),
+    onBackground = Color(0xFF101317),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF101317),
+    surfaceVariant = Color(0xFFECEFF3),
+    onSurfaceVariant = Color(0xFF5A6370),
+    outline = Color(0x18101317),
+    error = Color(0xFFDC2626),
+    errorContainer = Color(0xFFFEF2F2),
+    onErrorContainer = Color(0xFF7F1D1D),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = AccentBlue,
-    onPrimary = Color(0xFF001C3B),
-    primaryContainer = Color(0xFF0C2D4D),
-    onPrimaryContainer = Color(0xFFD1E6FF),
-    secondary = SuccessGreen,
-    background = Color(0xFF0F1115),
-    onBackground = Color(0xFFF2F4F7),
-    surface = Color(0xFF171A21),
-    onSurface = Color(0xFFF2F4F7),
-    surfaceVariant = Color(0xFF212630),
-    onSurfaceVariant = Color(0xFF9AA3B2),
-    outline = Color(0xFF2B313D),
-    error = Color(0xFFFF6B6B),
-    errorContainer = Color(0xFF471818),
-    onErrorContainer = Color(0xFFFFDAD6),
+    primary = AccentCobaltDark,
+    onPrimary = Color(0xFF0A192F),
+    primaryContainer = Color(0xFF142238),
+    onPrimaryContainer = Color(0xFFBFDBFE),
+    secondary = StatusGreen,
+    background = Color(0xFF0D0F12),
+    onBackground = Color(0xFFF1F3F5),
+    surface = Color(0xFF14171C),
+    onSurface = Color(0xFFF1F3F5),
+    surfaceVariant = Color(0xFF1D2229),
+    onSurfaceVariant = Color(0xFF939CA8),
+    outline = Color(0x18FFFFFF),
+    error = Color(0xFFF87171),
+    errorContainer = Color(0xFF381616),
+    onErrorContainer = Color(0xFFFEE2E2),
 )
 
 private val AmoledColors = DarkColors.copy(
     background = Color.Black,
-    surface = Color(0xFF090A0D),
-    surfaceVariant = Color(0xFF12141A),
-    outline = Color(0xFF1F232D),
+    surface = Color(0xFF08090C),
+    surfaceVariant = Color(0xFF111318),
+    outline = Color(0x1AFFFFFF),
 )
 
 @Composable

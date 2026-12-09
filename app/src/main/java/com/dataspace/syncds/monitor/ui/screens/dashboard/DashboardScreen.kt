@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -21,8 +20,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dataspace.syncds.monitor.core.network.PathKind
+import com.dataspace.syncds.monitor.ui.components.DotState
+import com.dataspace.syncds.monitor.ui.components.HealthRingGauge
+import com.dataspace.syncds.monitor.ui.components.LiveStatusDot
 import com.dataspace.syncds.monitor.ui.components.SectionCard
 import com.dataspace.syncds.monitor.ui.components.StatusPill
 import com.dataspace.syncds.monitor.ui.components.formatBytes
@@ -45,32 +48,50 @@ fun DashboardScreen(
             SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(snap?.serverName ?: "Sync DS", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            text = if (snap != null) "نسبة الصحة ${snap.healthScore}%" else "جاري الاتصال...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    HealthRingGauge(score = snap?.healthScore ?: 0)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LiveStatusDot(
+                                state = when (activePath) {
+                                    PathKind.LAN -> DotState.HEALTHY
+                                    PathKind.WAN -> DotState.ACTIVE
+                                    null -> DotState.WARN
+                                },
+                            )
+                            Text(
+                                text = snap?.serverName ?: "Sync DS",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                            )
+                        }
+                        val (label, bg, fg) = when (activePath) {
+                            PathKind.LAN -> Triple("متصل محلياً LAN", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                            PathKind.WAN -> Triple("متصل عن بُعد WAN", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                            null -> Triple("بانتظار الاتصال", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                        StatusPill(text = label, containerColor = bg, contentColor = fg)
                     }
-                    val (label, bg, fg) = when (activePath) {
-                        PathKind.LAN -> Triple("متصل LAN", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                        PathKind.WAN -> Triple("متصل WAN", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-                        null -> Triple("غير متصل", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                    }
-                    StatusPill(text = label, containerColor = bg, contentColor = fg)
                 }
 
                 if (snap?.summary?.isNotBlank() == true) {
-                    Text(snap.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = snap.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(onClick = onRunDoctor, enabled = !state.loading, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.HealthAndSafety, contentDescription = null)
@@ -78,7 +99,7 @@ fun DashboardScreen(
                     }
                     OutlinedButton(onClick = onRefresh, enabled = !state.loading, modifier = Modifier.weight(1f)) {
                         if (state.loading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Icon(Icons.Default.Refresh, contentDescription = null)
                             Text(" تحديث")
@@ -95,25 +116,55 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     SectionCard(modifier = Modifier.weight(1f)) {
-                        Text("الأجهزة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${snap.connectedDevices} / ${snap.totalDevices}", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = "الأجهزة المتصلة",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "${snap.connectedDevices} / ${snap.totalDevices}",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
                     }
                     SectionCard(modifier = Modifier.weight(1f)) {
-                        Text("المجلدات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${snap.totalFolders} (${snap.syncingFolders} نشط)", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = "المجلدات النشطة",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "${snap.syncingFolders} / ${snap.totalFolders}",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
                     }
                 }
             }
 
             item {
                 SectionCard {
-                    Text("حركة البيانات الإجمالية", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "حجم البيانات المتبادلة",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("التنزيل: ${formatBytes(snap.inBytesTotal)}", style = MaterialTheme.typography.bodyMedium)
-                        Text("الرفع: ${formatBytes(snap.outBytesTotal)}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "التنزيل ${formatBytes(snap.inBytesTotal)}",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                        )
+                        Text(
+                            text = "الرفع ${formatBytes(snap.outBytesTotal)}",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                        )
                     }
                 }
             }
