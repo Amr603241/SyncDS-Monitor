@@ -132,4 +132,21 @@ class AppUpdaterTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `launchInstall, openReleaseInBrowser, and reportError are crash-safe without context`() {
+        val dir = kotlin.io.path.createTempDirectory("updater-safe").toFile()
+        try {
+            val updater = AppUpdater.forTest(Json { ignoreUnknownKeys = true })
+            val apk = java.io.File(dir, "Sync-DS-Monitor-v3.2.0.apk").apply { writeText("dummy") }
+
+            assertFalse(updater.launchInstall(apk))
+            assertFalse(updater.openReleaseInBrowser("https://github.com/Amr603241/SyncDS-Monitor/releases"))
+
+            updater.reportError("Update failed safely")
+            assertEquals("Update failed safely", updater.lastErrorFlow.value)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

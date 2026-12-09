@@ -69,6 +69,13 @@ class AppUpdater private constructor(
     private val _progressFlow = MutableStateFlow<Float?>(null)
     val progressFlow: StateFlow<Float?> = _progressFlow.asStateFlow()
 
+    private val _lastErrorFlow = MutableStateFlow<String?>(null)
+    val lastErrorFlow: StateFlow<String?> = _lastErrorFlow.asStateFlow()
+
+    fun reportError(msg: String?) {
+        _lastErrorFlow.value = msg
+    }
+
     suspend fun checkLatestUpdate(
         releasesApiUrl: String = RELEASES_LATEST_URL,
         currentVersion: String = BuildConfig.VERSION_NAME,
@@ -208,41 +215,52 @@ class AppUpdater private constructor(
         }.getOrDefault(false)
     }
 
-    fun openReleaseInBrowser(releasePageUrl: String) {
-        val ctx = requireNotNull(context) { "Android Context required to open browser" }
+    fun openReleaseInBrowser(releasePageUrl: String): Boolean {
+        val ctx = context ?: return false
         val url = releasePageUrl.ifBlank { "https://github.com/Amr603241/SyncDS-Monitor/releases/latest" }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+            true
+        }.onFailure { err ->
+            reportError(err.localizedMessage ?: "لا يوجد متصفح لفتح صفحة الإصدار")
+        }.getOrDefault(false)
     }
 
     fun canInstallPackages(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context?.packageManager?.canRequestPackageInstalls() == true
+            runCatching { context?.packageManager?.canRequestPackageInstalls() == true }.getOrDefault(false)
         } else {
             true
         }
 
     fun launchInstall(apkFile: File): Boolean {
-        val ctx = requireNotNull(context) { "Android Context required for APK install" }
-        if (!canInstallPackages()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${ctx.packageName}"),
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(intent)
+        val ctx = context ?: return false
+        return runCatching {
+            if (!canInstallPackages()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${ctx.packageName}"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(intent)
+                }
+                return@runCatching false
             }
-            return false
-        }
-        val viaSession = runCatching { installViaPackageSession(ctx, apkFile) }.getOrDefault(false)
-        if (viaSession) return true
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        ctx.startActivity(intent)
-        return true
+            val viaFileProvider = runCatching {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (viaFileProvider) return@runCatching true
+            installViaPackageSession(ctx, apkFile)
+        }.onFailure { err ->
+            reportError(err.localizedMessage ?: "تعذر تشغيل مثبّت الحزم")
+        }.getOrDefault(false)
     }
 
     private fun installViaPackageSession(ctx: Context, apkFile: File): Boolean {
@@ -258,8 +276,8 @@ class AppUpdater private constructor(
                     session.fsync(output)
                 }
             }
-            val callbackIntent = Intent(ctx, ctx.javaClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val pi = android.app.PendingIntent.getActivity(
+            val callbackIntent = Intent(ctx, UpdateInstallReceiver::class.java)
+            val pi = android.app.PendingIntent.getBroadcast(
                 ctx,
                 sessionId,
                 callbackIntent,

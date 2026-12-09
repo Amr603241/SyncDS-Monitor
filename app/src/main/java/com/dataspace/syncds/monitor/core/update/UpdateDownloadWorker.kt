@@ -34,19 +34,23 @@ class UpdateDownloadWorker @AssistedInject constructor(
         val url = inputData.getString(KEY_URL) ?: return Result.failure()
         val version = inputData.getString(KEY_VERSION) ?: "latest"
 
-        ensureChannel()
-        setForeground(createForegroundInfo(0f, 0L, 0L))
+        runCatching {
+            ensureChannel()
+            setForeground(createForegroundInfo(0f, 0L, 0L))
+        }
 
         return runCatching {
+            updater.reportError(null)
             val apk = updater.downloadResumableApk(url, version) { pct, done, total ->
-                setForegroundAsync(createForegroundInfo(pct, done, total))
+                runCatching { setForegroundAsync(createForegroundInfo(pct, done, total)) }
             }
             val started = updater.launchInstall(apk)
             if (!started) {
-                postReadyNotification(apk)
+                runCatching { postReadyNotification(apk) }
             }
             Result.success()
-        }.getOrElse {
+        }.getOrElse { ex ->
+            updater.reportError(ex.localizedMessage ?: "تعذر إكمال تنزيل التحديث")
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         }
     }

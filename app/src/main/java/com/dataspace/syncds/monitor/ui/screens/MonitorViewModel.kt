@@ -98,6 +98,13 @@ class MonitorViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            updater.lastErrorFlow.collectLatest { err ->
+                if (!err.isNullOrBlank()) {
+                    _uiState.update { it.copy(error = err) }
+                }
+            }
+        }
+        viewModelScope.launch {
             runCatching { updater.checkLatestUpdate() }.onSuccess { info ->
                 if (info != null) {
                     _uiState.update { it.copy(updateInfo = info) }
@@ -481,7 +488,11 @@ class MonitorViewModel @Inject constructor(
 
     fun downloadAndInstallUpdate() {
         val info = _uiState.value.updateInfo ?: return
-        UpdateDownloadWorker.enqueue(appContext, info.apkUrl, info.latestVersion)
-        _uiState.update { it.copy(statusMessage = "جاري تنزيل التحديث في الخلفية مع إمكانية الاستكمال") }
+        runCatching {
+            UpdateDownloadWorker.enqueue(appContext, info.apkUrl, info.latestVersion)
+            _uiState.update { it.copy(statusMessage = "جاري تنزيل التحديث في الخلفية مع إمكانية الاستكمال") }
+        }.onFailure { e ->
+            _uiState.update { it.copy(error = e.localizedMessage ?: "تعذر بدء تنزيل التحديث") }
+        }
     }
 }
