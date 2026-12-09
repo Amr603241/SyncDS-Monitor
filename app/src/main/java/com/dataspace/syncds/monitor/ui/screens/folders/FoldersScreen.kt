@@ -80,15 +80,26 @@ fun FoldersScreen(
     onCancelBackup: () -> Unit,
     versions: List<com.dataspace.syncds.monitor.data.remote.StVersionEntryDto> = emptyList(),
     scheduler: com.dataspace.syncds.monitor.data.remote.SchedulerResponseDto? = null,
+    folderEncryption: Map<String, com.dataspace.syncds.monitor.data.remote.FolderEncryptionStatusDto> = emptyMap(),
     onLoadVersions: (String) -> Unit = {},
     onRestoreVersion: (String, String) -> Unit = { _, _ -> },
     onSaveScheduler: (com.dataspace.syncds.monitor.data.remote.SyncScheduleConfigDto) -> Unit = {},
+    onLoadEncryption: () -> Unit = {},
+    onSetFolderEncryption: (String, String, String, Boolean?) -> Unit = { _, _, _, _ -> },
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var showAddFolder by remember { mutableStateOf(false) }
     var shareTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var encryptingFolderId by remember { mutableStateOf<String?>(null) }
+    var encPassword by remember { mutableStateOf("") }
+    var encDeviceId by remember { mutableStateOf("") }
+    var encUntrusted by remember { mutableStateOf(true) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        onLoadEncryption()
+    }
     var selectedSources by remember { mutableStateOf(setOf("DCIM/Camera")) }
     val backupSource = selectedSources.joinToString(",")
     var backupTarget by remember(folders) { mutableStateOf(folders.firstOrNull()?.id.orEmpty()) }
@@ -229,6 +240,7 @@ fun FoldersScreen(
         }
 
         items(folders, key = { it.id }) { folder ->
+                val encInfo = folderEncryption[folder.id]
                 SectionCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -249,12 +261,26 @@ fun FoldersScreen(
                                     },
                                 )
                                 Text(folder.label, style = MaterialTheme.typography.titleMedium)
+                                if (encInfo?.isEncrypted == true) {
+                                    StatusPill(
+                                        text = "مشفر E2EE",
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
                             }
                             LtrText(
                                 text = folder.path,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            encInfo?.devices?.firstOrNull { it.passwordToken.isNotBlank() }?.let { tokDev ->
+                                LtrText(
+                                    text = "Token: ${tokDev.passwordToken.take(16)}...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         StatusPill(
                             text = "${folder.inSyncPct}%",
@@ -271,21 +297,95 @@ fun FoldersScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(onClick = { onBrowse(folder.id, "") }, modifier = Modifier.weight(1f)) {
-                            Text("تصفح")
+                            Text("تصفح", maxLines = 1)
                         }
                         OutlinedButton(onClick = { onRescan(folder.id) }, modifier = Modifier.weight(1f)) {
-                            Text("فحص")
+                            Text("فحص", maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { onTogglePause(folder.id, !folder.paused) },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(if (folder.paused) "استئناف" else "إيقاف")
+                            Text(if (folder.paused) "استئناف" else "إيقاف", maxLines = 1)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val act = context as? androidx.fragment.app.FragmentActivity
+                            val openDialog = {
+                                encDeviceId = encInfo?.devices?.firstOrNull()?.deviceID.orEmpty()
+                                encPassword = ""
+                                encUntrusted = encInfo?.devices?.firstOrNull()?.untrusted ?: true
+                                encryptingFolderId = folder.id
+                            }
+                            if (act != null) {
+                                com.dataspace.syncds.monitor.core.security.BiometricHelper.authenticate(
+                                    activity = act,
+                                    title = "إدارة تشفير المجلد",
+                                    subtitle = "تأكيد الهوية لتعديل مفاتيح E2EE",
+                                    onSuccess = openDialog,
+                                    onError = {},
+                                )
+                            } else {
+                                openDialog()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("إدارة التشفير (E2EE)")
                     }
                 }
             }
         }
+    }
+
+    if (encryptingFolderId != null) {
+        val fId = encryptingFolderId!!
+        AlertDialog(
+            onDismissRequest = { encryptingFolderId = null },
+            title = { Text("تشفير المجلد ($fId)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = encDeviceId,
+                        onValueChange = { encDeviceId = it },
+                        label = { Text("معرّف الجهاز البعيد (Device ID)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = encPassword,
+                        onValueChange = { encPassword = it },
+                        label = { Text("كلمة مرور التشفير (12+ محرفاً)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(onClick = {
+                        encPassword = com.dataspace.syncds.monitor.core.security.SyncDsCrypto.generateStrongE2eePassword(24)
+                    }) { Text("توليد مفتاح قوي تلقائياً") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("جهاز غير موثوق (Untrusted)")
+                        Switch(checked = encUntrusted, onCheckedChange = { encUntrusted = it })
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        encryptingFolderId = null
+                        onSetFolderEncryption(fId, encDeviceId.trim(), encPassword, encUntrusted)
+                    },
+                    enabled = encPassword.length >= 12,
+                ) { Text("حفظ التشفير") }
+            },
+            dismissButton = {
+                TextButton(onClick = { encryptingFolderId = null }) { Text("إلغاء") }
+            },
+        )
     }
 
     if (browsingFolderId != null) {

@@ -15,6 +15,7 @@ data class ParsedInvite(
     val certSha256: String? = null,
     val name: String = "",
     val macAddress: String = "",
+    val clipboardKey: String = "",
 )
 
 object InviteCodec {
@@ -132,6 +133,7 @@ object InviteCodec {
                     certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
                     name = obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
                     macAddress = obj["macAddress"]?.jsonPrimitive?.content.orEmpty(),
+                    clipboardKey = obj["clipboardKey"]?.jsonPrimitive?.content.orEmpty(),
                 )
             }.getOrNull()
         }

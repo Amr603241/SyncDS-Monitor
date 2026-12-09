@@ -228,9 +228,12 @@ class MainActivity : FragmentActivity() {
                                     onCancelBackup = { vm.cancelAutoBackup(context) },
                                     versions = uiState.folderVersions,
                                     scheduler = uiState.scheduler,
+                                    folderEncryption = uiState.folderEncryption,
                                     onLoadVersions = vm::loadFolderVersions,
                                     onRestoreVersion = vm::restoreFolderVersion,
                                     onSaveScheduler = vm::saveScheduler,
+                                    onLoadEncryption = vm::loadFoldersEncryption,
+                                    onSetFolderEncryption = vm::setFolderEncryption,
                                 )
                                 3 -> RemoteControlScreen(
                                     telemetry = uiState.remoteTelemetry,

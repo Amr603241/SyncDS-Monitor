@@ -63,6 +63,24 @@ object SyncDsCrypto {
         return XChaCha20Poly1305(key32).decrypt(sealed, byteArrayOf())
     }
 
+    fun sealAesGcmRawKey(key32: ByteArray, plaintext: ByteArray): ByteArray {
+        require(key32.size == 32) { "Key must be 32 bytes" }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key32, "AES"), GCMParameterSpec(128, iv))
+        return iv + cipher.doFinal(plaintext)
+    }
+
+    fun openAesGcmRawKey(key32: ByteArray, combined: ByteArray): ByteArray {
+        require(key32.size == 32) { "Key must be 32 bytes" }
+        require(combined.size > 28) { "Ciphertext too short" }
+        val iv = combined.copyOfRange(0, 12)
+        val ct = combined.copyOfRange(12, combined.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key32, "AES"), GCMParameterSpec(128, iv))
+        return cipher.doFinal(ct)
+    }
+
     fun generateRecoveryKey(): String {
         val rnd = SecureRandom()
         val chars = CharArray(32) { BASE32_ALPHABET[rnd.nextInt(BASE32_ALPHABET.length)] }

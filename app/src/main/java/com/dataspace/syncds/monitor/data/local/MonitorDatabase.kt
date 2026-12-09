@@ -39,6 +39,9 @@ interface ServerProfileDao {
     @Query("SELECT * FROM server_profiles ORDER BY isActive DESC, name ASC")
     fun observeAll(): Flow<List<ServerProfileEntity>>
 
+    @Query("SELECT * FROM server_profiles ORDER BY isActive DESC, name ASC")
+    suspend fun getAll(): List<ServerProfileEntity>
+
     @Query("SELECT * FROM server_profiles WHERE isActive = 1 LIMIT 1")
     fun observeActive(): Flow<ServerProfileEntity?>
 

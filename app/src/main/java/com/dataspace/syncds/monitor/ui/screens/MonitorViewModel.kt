@@ -601,10 +601,12 @@ class MonitorViewModel @Inject constructor(
             runCatching {
                 val raw = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
                     ?: throw IllegalStateException("تعذر قراءة الملف")
-                vault.importRecoveryBundle(recoveryKey, raw)
+                val recoveredJson = vault.importRecoveryBundle(recoveryKey, raw)
                     ?: throw IllegalStateException("مفتاح الاسترداد غير صحيح أو الملف تالف")
-            }.onSuccess {
-                _uiState.update { it.copy(statusMessage = "تم استيراد الخزنة المشفرة بنجاح") }
+                repository.restoreServersFromBackupJson(recoveredJson)
+            }.onSuccess { count ->
+                _uiState.update { it.copy(statusMessage = "تمت استعادة $count خادم(خوادم) من الخزنة المشفرة") }
+                refresh()
             }.onFailure { e ->
                 _uiState.update { it.copy(error = e.localizedMessage ?: "فشل استيراد الخزنة") }
             }

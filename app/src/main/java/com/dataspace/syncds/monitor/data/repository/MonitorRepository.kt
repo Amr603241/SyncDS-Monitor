@@ -113,12 +113,14 @@ class MonitorRepository @Inject constructor(
                 updatedAt = System.currentTimeMillis(),
             ),
         )
+        syncVaultServersBackup()
     }
 
     suspend fun deleteServer(serverId: String) {
         val wasActive = serverDao.getActive()?.id == serverId
         serverDao.deleteById(serverId)
         vault.deleteServerSecrets(serverId)
+        syncVaultServersBackup()
         if (wasActive) {
             val remaining = serverDao.getActive()
             if (remaining == null) {
@@ -135,6 +137,7 @@ class MonitorRepository @Inject constructor(
         macAddress: String = "",
         extraWanUrls: List<String> = emptyList(),
         pinnedFingerprint: String? = null,
+        clipboardKey: String = "",
     ): ServerProfileEntity {
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
         val cleanWan = InviteCodec.sanitizeUrl(wanUrl)
@@ -155,6 +158,9 @@ class MonitorRepository @Inject constructor(
         if (!pinnedFingerprint.isNullOrBlank()) {
             vault.saveCertFingerprint(id, pinnedFingerprint)
         }
+        if (clipboardKey.isNotBlank()) {
+            vault.saveClipboardKey(id, clipboardKey.trim())
+        }
         val finalLan = cleanLan.ifBlank { if (InviteCodec.isLanUrl(result.url)) result.url else "" }
         val mergedWans = if (!InviteCodec.isLanUrl(result.url)) (listOf(result.url) + allWans).distinct() else allWans
         val finalWan = mergedWans.firstOrNull().orEmpty()
@@ -172,6 +178,7 @@ class MonitorRepository @Inject constructor(
         )
         serverDao.upsert(entity)
         serverDao.setActive(id)
+        syncVaultServersBackup()
         return entity
     }
 
@@ -214,6 +221,7 @@ class MonitorRepository @Inject constructor(
                     apiKey = finalApiKey,
                     macAddress = decryptedStinv2?.macAddress?.ifBlank { pairResp.macAddress } ?: pairResp.macAddress,
                     pinnedFingerprint = finalCert,
+                    clipboardKey = decryptedStinv2?.clipboardKey.orEmpty(),
                 )
             } catch (certEx: UntrustedServerCertException) {
                 throw certEx
@@ -606,13 +614,13 @@ class MonitorRepository @Inject constructor(
 
     suspend fun sendEncryptedClipboard(plainText: String) = withActiveServer { srv ->
         val key = getOrCreateClipboardKey(srv.id)
-        val sealed = com.dataspace.syncds.monitor.core.security.SyncDsCrypto.sealWithKey(key, plainText.toByteArray(Charsets.UTF_8))
+        val sealed = com.dataspace.syncds.monitor.core.security.SyncDsCrypto.sealAesGcmRawKey(key, plainText.toByteArray(Charsets.UTF_8))
         val b64 = java.util.Base64.getEncoder().encodeToString(sealed)
         execute(srv) {
             it.postClipboard(
                 com.dataspace.syncds.monitor.data.remote.ClipboardPayloadDto(
                     ciphertext = b64,
-                    alg = "xchacha20-poly1305",
+                    alg = "aes-256-gcm",
                     senderDevice = android.os.Build.MODEL ?: "Android",
                 ),
             )
@@ -624,7 +632,76 @@ class MonitorRepository @Inject constructor(
         if (!res.available || res.ciphertext.isBlank()) return@withActiveServer null
         val key = getOrCreateClipboardKey(srv.id)
         val sealed = java.util.Base64.getDecoder().decode(res.ciphertext)
-        String(com.dataspace.syncds.monitor.core.security.SyncDsCrypto.openWithKey(key, sealed), Charsets.UTF_8)
+        val plain = if (res.alg == "aes-256-gcm") {
+            com.dataspace.syncds.monitor.core.security.SyncDsCrypto.openAesGcmRawKey(key, sealed)
+        } else {
+            com.dataspace.syncds.monitor.core.security.SyncDsCrypto.openWithKey(key, sealed)
+        }
+        String(plain, Charsets.UTF_8)
+    }
+
+    suspend fun syncVaultServersBackup() {
+        val all = serverDao.getAll()
+        val jsonArr = kotlinx.serialization.json.buildJsonArray {
+            all.forEach { srv ->
+                add(
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("id", kotlinx.serialization.json.JsonPrimitive(srv.id))
+                        put("name", kotlinx.serialization.json.JsonPrimitive(srv.name))
+                        put("lanUrl", kotlinx.serialization.json.JsonPrimitive(srv.lanUrl))
+                        put("wanUrl", kotlinx.serialization.json.JsonPrimitive(srv.wanUrl))
+                        put("wanUrls", kotlinx.serialization.json.JsonPrimitive(srv.wanUrls))
+                        put("macAddress", kotlinx.serialization.json.JsonPrimitive(srv.macAddress))
+                        put("apiKey", kotlinx.serialization.json.JsonPrimitive(vault.getApiKey(srv.id).orEmpty()))
+                        put("certSha256", kotlinx.serialization.json.JsonPrimitive(vault.getCertFingerprint(srv.id).orEmpty()))
+                        put("clipboardKey", kotlinx.serialization.json.JsonPrimitive(vault.getClipboardKey(srv.id).orEmpty()))
+                    },
+                )
+            }
+        }
+        vault.saveServersBackup(jsonArr.toString())
+    }
+
+    suspend fun restoreServersFromBackupJson(jsonStr: String): Int {
+        val arr = kotlinx.serialization.json.Json.parseToJsonElement(jsonStr) as? kotlinx.serialization.json.JsonArray
+            ?: return 0
+        var restored = 0
+        var firstId: String? = null
+        val hasActive = serverDao.getActive() != null
+        for (el in arr) {
+            val obj = el as? kotlinx.serialization.json.JsonObject ?: continue
+            val id = obj["id"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty().ifBlank { UUID.randomUUID().toString() }
+            val name = obj["name"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty().ifBlank { "Sync DS" }
+            val lanUrl = obj["lanUrl"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            val wanUrl = obj["wanUrl"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            val wanUrls = obj["wanUrls"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            val macAddress = obj["macAddress"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            val apiKey = obj["apiKey"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            val cert = obj["certSha256"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            val clipKey = obj["clipboardKey"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+            if (apiKey.isNotBlank()) vault.saveApiKey(id, apiKey)
+            if (cert.isNotBlank()) vault.saveCertFingerprint(id, cert)
+            if (clipKey.isNotBlank()) vault.saveClipboardKey(id, clipKey)
+            serverDao.upsert(
+                ServerProfileEntity(
+                    id = id,
+                    name = name,
+                    lanUrl = lanUrl,
+                    wanUrl = wanUrl,
+                    wanUrls = wanUrls,
+                    macAddress = macAddress,
+                    updatedAt = System.currentTimeMillis(),
+                    isActive = !hasActive && restored == 0,
+                ),
+            )
+            if (firstId == null) firstId = id
+            restored++
+        }
+        if (!hasActive && firstId != null) {
+            serverDao.setActive(firstId)
+        }
+        syncVaultServersBackup()
+        return restored
     }
 
     private fun getOrCreateClipboardKey(serverId: String): ByteArray {
