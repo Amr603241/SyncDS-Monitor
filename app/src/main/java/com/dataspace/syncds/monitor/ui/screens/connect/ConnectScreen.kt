@@ -181,9 +181,31 @@ fun ConnectScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.onErrorContainer)
-                    OutlinedButton(onClick = { viewModel.scanLan() }, enabled = !state.busy) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
-                        Text(" إعادة فحص الشبكة")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.scanLan() },
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null)
+                            Text(" إعادة المحاولة", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (state.wanUrl.isNotBlank() && state.pin.length == 6) {
+                                    viewModel.connectWithPin()
+                                } else {
+                                    showManual = true
+                                }
+                            },
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("عبر النفق الخارجي", maxLines = 1)
+                        }
                     }
                 }
             }

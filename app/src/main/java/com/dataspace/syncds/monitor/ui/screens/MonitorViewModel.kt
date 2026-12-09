@@ -2,7 +2,12 @@ package com.dataspace.syncds.monitor.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.core.content.FileProvider
+import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dataspace.syncds.monitor.core.network.PathKind
@@ -40,6 +45,7 @@ data class MainUiState(
 
 @HiltViewModel
 class MonitorViewModel @Inject constructor(
+    @ApplicationContext appContext: Context,
     private val repository: MonitorRepository,
     private val updater: AppUpdater,
     private val vault: VaultStorage,
@@ -57,12 +63,32 @@ class MonitorViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    private val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (activeServer.value != null) {
+                refresh()
+            }
+        }
+    }
+
     init {
+        runCatching {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            connectivityManager?.registerNetworkCallback(req, networkCallback)
+        }
         viewModelScope.launch {
             activeServer.collectLatest { srv ->
                 if (srv != null) refresh() else _uiState.update { it.copy(snapshot = null, error = null) }
             }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
     }
 
     fun clearMessage() = _uiState.update { it.copy(statusMessage = null, error = null) }

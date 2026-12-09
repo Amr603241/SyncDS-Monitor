@@ -23,7 +23,7 @@ interface SyncDsApiService {
     @GET("rest/syncds/health/diagnostics")
     suspend fun getHealthDiagnostics(): HealthDiagnosticsDto
 
-    @POST("rest/syncds/doctor/fix-all")
+    @POST("rest/syncds/health/fix-all")
     suspend fun postDoctorFixAll(): DoctorReportDto
 
     @GET("rest/config")

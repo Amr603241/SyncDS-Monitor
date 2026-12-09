@@ -144,8 +144,8 @@ class ConnectionResolver @Inject constructor(
     }
 
     /**
-     * Races LAN (1.2s connect timeout) and WAN (5s connect timeout) concurrently.
-     * Returns immediately with whichever path succeeds first.
+     * Races LAN (3.5s connect timeout) and WAN (5s connect timeout) concurrently,
+     * probing both http:// and https:// in parallel for LAN endpoints.
      */
     suspend fun <T> raceConnect(
         lanUrl: String,
@@ -158,7 +158,7 @@ class ConnectionResolver @Inject constructor(
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
         val cleanWan = InviteCodec.sanitizeUrl(wanUrl).takeIf { it != cleanLan }.orEmpty()
         val candidates = buildList {
-            if (cleanLan.isNotBlank()) add(cleanLan to 1200L)
+            if (cleanLan.isNotBlank()) add(cleanLan to 3500L)
             if (cleanWan.isNotBlank()) add(cleanWan to 5000L)
         }
         if (candidates.isEmpty()) {
@@ -224,7 +224,7 @@ class ConnectionResolver @Inject constructor(
 
         if (preferred.isNotBlank()) {
             try {
-                val timeout = if (InviteCodec.isLanUrl(preferred)) 1200L else 5000L
+                val timeout = if (InviteCodec.isLanUrl(preferred)) 3500L else 5000L
                 val svc = buildService(preferred, apiKey, certFp, timeout)
                 val res = block(svc)
                 _activePath.value = if (InviteCodec.isLanUrl(preferred)) PathKind.LAN else PathKind.WAN
@@ -251,17 +251,41 @@ class ConnectionResolver @Inject constructor(
         timeoutMs: Long,
         block: suspend (SyncDsApiService, String) -> T,
     ): T {
-        return try {
+        if (!url.startsWith("http://", ignoreCase = true)) {
             val svc = buildService(url, apiKey, pinnedFingerprint, timeoutMs)
-            block(svc, url)
-        } catch (ex: IOException) {
-            if (url.startsWith("http://", ignoreCase = true)) {
-                val httpsUrl = "https://" + url.substring(7)
-                val svc = buildService(httpsUrl, apiKey, pinnedFingerprint, timeoutMs)
-                block(svc, httpsUrl)
-            } else {
-                throw ex
+            return block(svc, url)
+        }
+        val httpsUrl = "https://" + url.substring(7)
+        val winner = CompletableDeferred<T>()
+        val remaining = AtomicInteger(2)
+        val errors = ConcurrentHashMap<String, Throwable>()
+        coroutineScope {
+            val jobs = listOf(url, httpsUrl).map { schemeUrl ->
+                launch {
+                    try {
+                        val svc = buildService(schemeUrl, apiKey, pinnedFingerprint, timeoutMs)
+                        winner.complete(block(svc, schemeUrl))
+                    } catch (t: Throwable) {
+                        errors[schemeUrl] = t
+                        if (remaining.decrementAndGet() == 0 && !winner.isCompleted) {
+                            val prioritized = errors.values.firstOrNull { it is UntrustedServerCertException }
+                                ?: errors.values.firstOrNull { it is HttpException }
+                                ?: errors.values.firstOrNull()
+                                ?: IOException("Connection failed")
+                            winner.completeExceptionally(prioritized)
+                        }
+                    }
+                }
+            }
+            try {
+                val res = winner.await()
+                jobs.forEach { it.cancel() }
+                res
+            } catch (t: Throwable) {
+                jobs.forEach { it.cancel() }
+                throw t
             }
         }
+        return winner.await()
     }
 }

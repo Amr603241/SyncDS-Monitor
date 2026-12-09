@@ -30,7 +30,7 @@ data class DiscoveredServer(
 class LanMdnsScanner @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    suspend fun scanPort8384(timeoutMs: Int = 350): List<DiscoveredServer> = withContext(Dispatchers.IO) {
+    suspend fun scanPort8384(timeoutMs: Int = 550): List<DiscoveredServer> = withContext(Dispatchers.IO) {
         val found = Collections.synchronizedSet(linkedSetOf<DiscoveredServer>())
         val prefixes = localSubnetPrefixes()
         val candidates = linkedSetOf("10.0.2.2")
