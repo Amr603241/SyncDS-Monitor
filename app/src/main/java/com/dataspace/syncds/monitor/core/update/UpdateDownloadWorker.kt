@@ -41,8 +41,16 @@ class UpdateDownloadWorker @AssistedInject constructor(
 
         return runCatching {
             updater.reportError(null)
+            var lastNotifyMs = 0L
+            var lastNotifyPct = -2
             val apk = updater.downloadResumableApk(url, version) { pct, done, total ->
-                runCatching { setForegroundAsync(createForegroundInfo(pct, done, total)) }
+                val now = System.currentTimeMillis()
+                val pctInt = (pct * 100f).toInt()
+                if (now - lastNotifyMs >= 250L || pctInt - lastNotifyPct >= 2 || pctInt >= 100) {
+                    lastNotifyMs = now
+                    lastNotifyPct = pctInt
+                    runCatching { setForegroundAsync(createForegroundInfo(pct, done, total)) }
+                }
             }
             val started = updater.launchInstall(apk)
             if (!started) {

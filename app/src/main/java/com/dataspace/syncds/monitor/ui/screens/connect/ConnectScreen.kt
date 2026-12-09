@@ -65,10 +65,13 @@ fun ConnectScreen(
     val clipboard = LocalClipboardManager.current
     var detectedClipInvite by remember { mutableStateOf<String?>(null) }
 
+    val notifPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+
     LaunchedEffect(Unit) {
-        val raw = runCatching { clipboard.getText()?.text }.getOrNull()?.trim()
-        if (!raw.isNullOrBlank() && (raw.startsWith("STINV1:", ignoreCase = true) || raw.startsWith("syncds://pair", ignoreCase = true))) {
-            detectedClipInvite = raw
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

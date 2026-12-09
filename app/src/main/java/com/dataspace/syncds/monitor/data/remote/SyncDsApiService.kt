@@ -20,6 +20,7 @@ import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
@@ -113,6 +114,8 @@ interface SyncDsApiService {
         @Query("folder") folderId: String,
         @Query("path") relativePath: String,
         @Body body: RequestBody,
+        @Query("e2ee") e2ee: Int = 0,
+        @Header("X-SyncDS-Encrypt-Password") encryptPassword: String? = null,
     )
 
     @GET("rest/syncds/monitor/qr")
@@ -132,4 +135,28 @@ interface SyncDsApiService {
 
     @POST("rest/syncds/devices/upgrade-link")
     suspend fun postUrgentDeviceSync(@Body body: Map<String, String>)
+
+    @GET("rest/syncds/folders/encryption")
+    suspend fun getFoldersEncryption(): FoldersEncryptionResponseDto
+
+    @POST("rest/syncds/folders/encryption")
+    suspend fun postFoldersEncryption(@Body body: SetFolderEncryptionRequestDto)
+
+    @POST("rest/syncds/vault/lock")
+    suspend fun postVaultLock()
+
+    @GET("rest/syncds/clipboard")
+    suspend fun getClipboard(): ClipboardPayloadDto
+
+    @POST("rest/syncds/clipboard")
+    suspend fun postClipboard(@Body body: ClipboardPayloadDto)
+
+    @GET("rest/syncds/scheduler")
+    suspend fun getScheduler(): SchedulerResponseDto
+
+    @POST("rest/syncds/scheduler")
+    suspend fun postScheduler(@Body body: SyncScheduleConfigDto): SchedulerResponseDto
+
+    @GET("rest/syncds/widget/summary")
+    suspend fun getWidgetSummary(): WidgetSummaryDto
 }

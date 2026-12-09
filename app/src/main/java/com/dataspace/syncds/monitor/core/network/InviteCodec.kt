@@ -68,12 +68,21 @@ object InviteCodec {
     }
 
     fun isLanUrl(url: String): Boolean {
-        val host = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
-        return host.startsWith("192.168.") || host.startsWith("172.") || host.endsWith(".local")
+        val host = runCatching { URI(url).host.orEmpty().lowercase().trim('[', ']') }.getOrDefault("")
+        if (host.startsWith("192.168.") || host.startsWith("10.") || host.endsWith(".local")) return true
+        if (host.startsWith("172.")) {
+            val secondOctet = host.removePrefix("172.").substringBefore('.').toIntOrNull()
+            return secondOctet != null && secondOctet in 16..31
+        }
+        return false
     }
 
     fun extractInviteToken(raw: String): String {
         val trimmed = raw.trim()
+        val stinv2Idx = trimmed.indexOf("STINV2:", ignoreCase = true)
+        if (stinv2Idx >= 0) {
+            return trimmed.substring(stinv2Idx).substringBefore(' ').substringBefore('\n').trim()
+        }
         val stinvIdx = trimmed.indexOf("STINV1:", ignoreCase = true)
         if (stinvIdx >= 0) {
             return trimmed.substring(stinvIdx).substringBefore(' ').substringBefore('\n').trim()
@@ -83,6 +92,14 @@ object InviteCodec {
             return trimmed.substring(uriIdx).substringBefore(' ').substringBefore('\n').trim()
         }
         return trimmed
+    }
+
+    fun parseStinv2(raw: String, clientPrivateKey: ByteArray, json: Json = defaultJson): ParsedInvite? {
+        val token = extractInviteToken(raw)
+        if (!token.startsWith("STINV2:", ignoreCase = true)) return null
+        val decryptedJson = com.dataspace.syncds.monitor.core.security.SyncDsCrypto.openStinv2(token, clientPrivateKey)
+            ?: return null
+        return parse(decryptedJson, json)
     }
 
     fun parse(raw: String, json: Json = defaultJson): ParsedInvite? {

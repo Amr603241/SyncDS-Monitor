@@ -124,6 +124,15 @@ class ConnectionResolver private constructor(
     ) : this(context as Context?, vault, json, false)
 
     private val preferredUrlByServer = ConcurrentHashMap<String, String>()
+    private val serviceCache = ConcurrentHashMap<String, SyncDsApiService>()
+    private val mediaTypeJson = "application/json".toMediaType()
+    private val baseHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
     private val _activePath = MutableStateFlow<PathKind?>(null)
     val activePath: StateFlow<PathKind?> = _activePath.asStateFlow()
     private val _lastLatencyMs = MutableStateFlow<Long?>(null)
@@ -233,29 +242,28 @@ class ConnectionResolver private constructor(
     ): SyncDsApiService {
         val clean = InviteCodec.normalizeBaseUrl(baseUrl)
         val retrofitBase = if (clean.endsWith("/")) clean else "$clean/"
-        val isLan = InviteCodec.isLanUrl(clean)
+        val normalizedKey = apiKey?.trim().orEmpty()
+        val effectivePin = pinnedFingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        val cacheKey = "$retrofitBase|${effectivePin.orEmpty()}|$normalizedKey|$connectTimeoutMs"
+        serviceCache[cacheKey]?.let { return it }
 
-        // Separate LAN TOFU pinning from strict WAN system-CA verification.
-        val effectivePin = if (isLan || clean.startsWith("https://10.")) pinnedFingerprint else null
         val trustManager = TofuTrustManager { effectivePin }
         val sslContext = SSLContext.getInstance("TLS").apply {
             init(null, arrayOf(trustManager), SecureRandom())
         }
+        val defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
         val hostnameVerifier = HostnameVerifier { hostname, session ->
-            HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session) ||
-                (!effectivePin.isNullOrBlank())
+            defaultVerifier.verify(hostname, session) ||
+                (!effectivePin.isNullOrBlank() && InviteCodec.isLanUrl(clean))
         }
-        val client = OkHttpClient.Builder()
+        val client = baseHttpClient.newBuilder()
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
             .sslSocketFactory(sslContext.socketFactory, trustManager)
             .hostnameVerifier(hostnameVerifier)
             .addInterceptor { chain ->
                 val reqBuilder = chain.request().newBuilder()
-                val key = apiKey?.trim().orEmpty()
-                if (key.isNotEmpty()) {
-                    reqBuilder.header("X-API-Key", key)
+                if (normalizedKey.isNotEmpty()) {
+                    reqBuilder.header("X-API-Key", normalizedKey)
                 }
                 chain.proceed(reqBuilder.build())
             }
@@ -264,9 +272,10 @@ class ConnectionResolver private constructor(
         return Retrofit.Builder()
             .baseUrl(retrofitBase)
             .client(client)
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .addConverterFactory(json.asConverterFactory(mediaTypeJson))
             .build()
             .create(SyncDsApiService::class.java)
+            .also { created -> serviceCache[cacheKey] = created }
     }
 
     /**

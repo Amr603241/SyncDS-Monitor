@@ -110,10 +110,10 @@ enum class DotState { HEALTHY, ACTIVE, WARN, MUTED }
 @Composable
 fun LiveStatusDot(state: DotState, modifier: Modifier = Modifier) {
     val color = when (state) {
-        DotState.HEALTHY -> Color(0xFF22C55E)
-        DotState.ACTIVE -> Color(0xFF3B82F6)
-        DotState.WARN -> Color(0xFFF59E0B)
-        DotState.MUTED -> Color(0xFF64748B)
+        DotState.HEALTHY -> MaterialTheme.colorScheme.secondary
+        DotState.ACTIVE -> MaterialTheme.colorScheme.primary
+        DotState.WARN -> MaterialTheme.colorScheme.tertiary
+        DotState.MUTED -> MaterialTheme.colorScheme.outline
     }
     Box(
         modifier = modifier
@@ -131,8 +131,8 @@ fun HealthRingGauge(
     val clamped = score.coerceIn(0, 100)
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
     val activeColor = when {
-        clamped >= 80 -> Color(0xFF22C55E)
-        clamped >= 50 -> Color(0xFFF59E0B)
+        clamped >= 80 -> MaterialTheme.colorScheme.secondary
+        clamped >= 50 -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.error
     }
     Box(

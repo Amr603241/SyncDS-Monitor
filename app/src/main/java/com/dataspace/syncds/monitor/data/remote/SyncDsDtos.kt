@@ -6,10 +6,12 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class MonitorPairRequestDto(
     val pin: String,
+    val clientPubKey: String = "",
 )
 
 @Serializable
 data class MonitorPairResponseDto(
+    val stinv2: String = "",
     val lanUrl: String = "",
     val wanUrl: String = "",
     val wanUrls: List<String> = emptyList(),
@@ -107,6 +109,8 @@ data class ShareLinkRequestDto(
     val path: String,
     val ttlMinutes: Int = 60,
     val password: String = "",
+    val maxDownloads: Int = 0,
+    val encryptAtRest: Boolean = false,
 )
 
 @Serializable
@@ -214,5 +218,76 @@ data class RemoteAuditEntryDto(
 @Serializable
 data class RemoteAuditResponseDto(
     val entries: List<RemoteAuditEntryDto> = emptyList(),
+)
+
+@Serializable
+data class FolderEncryptionDeviceDto(
+    val deviceID: String = "",
+    val deviceName: String = "",
+    val untrusted: Boolean = false,
+    val hasEncryptionPassword: Boolean = false,
+    val passwordToken: String = "",
+)
+
+@Serializable
+data class FolderEncryptionStatusDto(
+    val folderID: String = "",
+    val label: String = "",
+    val type: String = "",
+    val sensitiveVault: Boolean = false,
+    val isEncrypted: Boolean = false,
+    val devices: List<FolderEncryptionDeviceDto> = emptyList(),
+)
+
+@Serializable
+data class FoldersEncryptionResponseDto(
+    val folders: List<FolderEncryptionStatusDto> = emptyList(),
+)
+
+@Serializable
+data class SetFolderEncryptionRequestDto(
+    val folderID: String,
+    val deviceID: String = "",
+    val password: String = "",
+    val untrusted: Boolean? = null,
+    val sensitiveVault: Boolean? = null,
+)
+
+@Serializable
+data class ClipboardPayloadDto(
+    val available: Boolean = false,
+    val ciphertext: String = "",
+    val nonce: String = "",
+    val alg: String = "xchacha20-poly1305",
+    val senderDevice: String = "",
+    val expiresAt: String = "",
+)
+
+@Serializable
+data class SyncScheduleConfigDto(
+    val enabled: Boolean = false,
+    val quietStart: String = "23:00",
+    val quietEnd: String = "07:00",
+    val maxSendKbps: Int = 0,
+    val maxRecvKbps: Int = 0,
+    val pauseFolders: List<String> = emptyList(),
+)
+
+@Serializable
+data class SchedulerResponseDto(
+    val schedule: SyncScheduleConfigDto = SyncScheduleConfigDto(),
+    val inQuietWindow: Boolean = false,
+)
+
+@Serializable
+data class WidgetSummaryDto(
+    val healthScore: Int = 100,
+    val onlineDevices: Int = 0,
+    val totalDevices: Int = 0,
+    val inBytesTotal: Long = 0,
+    val outBytesTotal: Long = 0,
+    val tunnelActive: Boolean = false,
+    val tunnelUrl: String = "",
+    val pausedFolders: Int = 0,
 )
 

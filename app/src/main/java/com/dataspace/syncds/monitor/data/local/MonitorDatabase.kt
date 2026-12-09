@@ -24,6 +24,8 @@ data class ServerProfileEntity(
     val lanNetworkKey: String = "",
     val updatedAt: Long = 0L,
     val isActive: Boolean = false,
+    val backupTreeUri: String = "",
+    val lastBackupMs: Long = 0L,
 ) {
     fun allWanUrls(): List<String> =
         (listOf(wanUrl) + wanUrls.split(","))
@@ -65,7 +67,7 @@ interface ServerProfileDao {
     suspend fun deleteById(id: String)
 }
 
-@Database(entities = [ServerProfileEntity::class], version = 4, exportSchema = false)
+@Database(entities = [ServerProfileEntity::class], version = 5, exportSchema = false)
 abstract class MonitorDatabase : RoomDatabase() {
     abstract fun serverDao(): ServerProfileDao
 
@@ -86,6 +88,13 @@ abstract class MonitorDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 runCatching { db.execSQL("ALTER TABLE server_profiles ADD COLUMN wanUrls TEXT NOT NULL DEFAULT ''") }
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN backupTreeUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN lastBackupMs INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

@@ -50,6 +50,10 @@ class VaultStorage private constructor(
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    init {
+        migrateLegacyVaultIfNeeded()
+    }
+
     @Suppress("DEPRECATION")
     private fun createPrimaryPrefs(ctx: Context): SharedPreferences? {
         return runCatching {
@@ -117,8 +121,73 @@ class VaultStorage private constructor(
 
     fun getCertFingerprint(serverId: String): String? = getValue("cert_$serverId")
 
-    fun saveServersBackup(json: String) = putValue("servers_backup_json", json)
-    fun getServersBackup(): String? = getValue("servers_backup_json")
+    fun saveServersBackup(json: String) {
+        putValue("servers_backup_json", json)
+        val rk = getOrCreateRecoveryKey()
+        val sealed = SyncDsCrypto.encryptAesGcmWithRecoveryKey(rk, json)
+        runCatching { mirrorPrefs?.edit()?.putString(KEY_RECOVERY_BACKUP_BLOB, sealed)?.apply() }
+    }
+
+    fun getServersBackup(): String? {
+        getValue("servers_backup_json")?.let { return it }
+        val sealed = runCatching { mirrorPrefs?.getString(KEY_RECOVERY_BACKUP_BLOB, null) }.getOrNull()
+        val rk = getValue(KEY_RECOVERY_KEY)
+        if (!sealed.isNullOrBlank() && !rk.isNullOrBlank()) {
+            return SyncDsCrypto.decryptAesGcmWithRecoveryKey(rk, sealed)?.also { recovered ->
+                putValue("servers_backup_json", recovered)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Silent One-Time Migration: preserves all previously stored servers & keys from
+     * legacy AESV1 fallback / primary prefs into the Recovery-Key-backed AESV2 vault.
+     */
+    fun migrateLegacyVaultIfNeeded() {
+        if (getValue(KEY_MIGRATED_V1) == "true") return
+        val rk = getOrCreateRecoveryKey()
+        val existingBackup = getValue("servers_backup_json")
+        if (!existingBackup.isNullOrBlank()) {
+            val sealed = SyncDsCrypto.encryptAesGcmWithRecoveryKey(rk, existingBackup)
+            runCatching { mirrorPrefs?.edit()?.putString(KEY_RECOVERY_BACKUP_BLOB, sealed)?.apply() }
+        }
+        putValue(KEY_MIGRATED_V1, "true")
+    }
+
+    fun getOrCreateRecoveryKey(): String {
+        getValue(KEY_RECOVERY_KEY)?.takeIf { it.isNotBlank() }?.let { return it }
+        val generated = SyncDsCrypto.generateRecoveryKey()
+        putValue(KEY_RECOVERY_KEY, generated)
+        return generated
+    }
+
+    fun rotateRecoveryKey(): String {
+        val next = SyncDsCrypto.generateRecoveryKey()
+        putValue(KEY_RECOVERY_KEY, next)
+        getServersBackup()?.let { backup ->
+            val sealed = SyncDsCrypto.encryptAesGcmWithRecoveryKey(next, backup)
+            runCatching { mirrorPrefs?.edit()?.putString(KEY_RECOVERY_BACKUP_BLOB, sealed)?.apply() }
+        }
+        return next
+    }
+
+    fun exportRecoveryBundle(): String? {
+        val backup = getServersBackup() ?: return null
+        val rk = getOrCreateRecoveryKey()
+        return SyncDsCrypto.encryptAesGcmWithRecoveryKey(rk, backup)
+    }
+
+    fun importRecoveryBundle(recoveryKey: String, encryptedBundle: String): String? {
+        val plain = SyncDsCrypto.decryptAesGcmWithRecoveryKey(recoveryKey, encryptedBundle) ?: return null
+        putValue(KEY_RECOVERY_KEY, recoveryKey.trim())
+        putValue("servers_backup_json", plain)
+        runCatching { mirrorPrefs?.edit()?.putString(KEY_RECOVERY_BACKUP_BLOB, encryptedBundle)?.apply() }
+        return plain
+    }
+
+    fun saveClipboardKey(serverId: String, keyBase64: String) = putValue("clipkey_$serverId", keyBase64)
+    fun getClipboardKey(serverId: String): String? = getValue("clipkey_$serverId")
 
     fun deleteServerSecrets(serverId: String) {
         removeValue("key_$serverId")
@@ -138,6 +207,9 @@ class VaultStorage private constructor(
     companion object {
         private const val VAULT_FILE = "syncds_vault_v2"
         private const val VAULT_FALLBACK_FILE = "syncds_vault_v2_fallback"
+        private const val KEY_RECOVERY_KEY = "vault_recovery_key_v1"
+        private const val KEY_RECOVERY_BACKUP_BLOB = "vault_recovery_backup_aesv2"
+        private const val KEY_MIGRATED_V1 = "vault_recovery_migrated_v1"
 
         fun inMemoryForTest(): VaultStorage = VaultStorage(context = null, memoryOnly = true)
 

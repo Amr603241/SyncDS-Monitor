@@ -31,6 +31,7 @@ object AppModule {
                 MonitorDatabase.MIGRATION_1_2,
                 MonitorDatabase.MIGRATION_2_3,
                 MonitorDatabase.MIGRATION_3_4,
+                MonitorDatabase.MIGRATION_4_5,
             )
             .build()
 

@@ -2,6 +2,7 @@ package com.dataspace.syncds.monitor.core.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -234,9 +235,30 @@ class AppUpdater private constructor(
             true
         }
 
+    fun verifyApkSignatureMatchesInstalled(ctx: Context, apkFile: File): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return true
+        return runCatching {
+            val pm = ctx.packageManager
+            val installedPkg = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val apkPkg = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                ?: return false
+            val installedSigs = installedPkg.signingInfo?.apkContentsSigners?.map {
+                java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toList()
+            }?.toSet().orEmpty()
+            val apkSigs = apkPkg.signingInfo?.apkContentsSigners?.map {
+                java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toList()
+            }?.toSet().orEmpty()
+            installedSigs.isNotEmpty() && apkSigs.any { it in installedSigs }
+        }.getOrDefault(false)
+    }
+
     fun launchInstall(apkFile: File): Boolean {
         val ctx = context ?: return false
         return runCatching {
+            if (!verifyApkSignatureMatchesInstalled(ctx, apkFile)) {
+                reportError("توقيع حزمة التحديث لا يطابق توقيع التطبيق المثبت")
+                return@runCatching false
+            }
             if (!canInstallPackages()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val intent = Intent(

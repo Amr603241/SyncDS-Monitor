@@ -52,6 +52,10 @@ data class MainUiState(
     val browseBusy: Boolean = false,
     val remoteTelemetry: RemoteTelemetryDto? = null,
     val remoteAudit: List<RemoteAuditEntryDto> = emptyList(),
+    val folderEncryption: Map<String, com.dataspace.syncds.monitor.data.remote.FolderEncryptionStatusDto> = emptyMap(),
+    val scheduler: com.dataspace.syncds.monitor.data.remote.SchedulerResponseDto? = null,
+    val busyDeviceIds: Set<String> = emptySet(),
+    val lastCrashLog: String? = null,
 )
 
 @HiltViewModel
@@ -76,11 +80,16 @@ class MonitorViewModel @Inject constructor(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
     private var refreshJob: kotlinx.coroutines.Job? = null
 
+    private var networkDebounceJob: kotlinx.coroutines.Job? = null
     private val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (activeServer.value != null) {
-                refresh()
+                networkDebounceJob?.cancel()
+                networkDebounceJob = viewModelScope.launch {
+                    delay(400)
+                    refresh()
+                }
             }
         }
     }
@@ -407,13 +416,15 @@ class MonitorViewModel @Inject constructor(
     fun loadRemoteControlData() {
         viewModelScope.launch {
             _uiState.update { it.copy(actionBusy = true) }
-            val tel = runCatching { repository.fetchRemoteTelemetry() }.getOrNull()
-            val audit = runCatching { repository.fetchRemoteAudit() }.getOrDefault(emptyList())
+            val telRes = runCatching { repository.fetchRemoteTelemetry() }
+            val auditRes = runCatching { repository.fetchRemoteAudit() }
+            val errMsg = telRes.exceptionOrNull()?.localizedMessage ?: auditRes.exceptionOrNull()?.localizedMessage
             _uiState.update {
                 it.copy(
                     actionBusy = false,
-                    remoteTelemetry = tel ?: it.remoteTelemetry,
-                    remoteAudit = audit,
+                    remoteTelemetry = telRes.getOrNull() ?: it.remoteTelemetry,
+                    remoteAudit = auditRes.getOrNull() ?: it.remoteAudit,
+                    error = if (telRes.isFailure && auditRes.isFailure) (errMsg ?: "تعذر جلب بيانات التحكم عن بُعد") else it.error,
                 )
             }
         }
@@ -433,10 +444,10 @@ class MonitorViewModel @Inject constructor(
         }
     }
 
-    fun uploadDocumentUri(folderId: String, prefix: String, uri: android.net.Uri) {
+    fun uploadDocumentUri(folderId: String, prefix: String, uri: android.net.Uri, encryptPassword: String? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(browseBusy = true) }
-            runCatching { repository.uploadFromUri(folderId, prefix, uri) }
+            runCatching { repository.uploadFromUri(folderId, prefix, uri, encryptPassword).getOrThrow() }
                 .onSuccess { name ->
                     _uiState.update { it.copy(browseBusy = false, statusMessage = "تم رفع الملف: $name") }
                     openFolderBrowser(folderId, prefix)
@@ -447,9 +458,104 @@ class MonitorViewModel @Inject constructor(
         }
     }
 
-    fun scheduleAutoBackup(context: Context, sourceDir: String, targetFolderId: String, wifiOnly: Boolean) {
-        MobileBackupWorker.schedule(context, sourceDir, targetFolderId, wifiOnly)
+    fun scheduleAutoBackup(
+        context: Context,
+        sourceDir: String,
+        targetFolderId: String,
+        wifiOnly: Boolean,
+        treeUri: String = "",
+    ) {
+        MobileBackupWorker.schedule(context, sourceDir, targetFolderId, wifiOnly, treeUri)
         _uiState.update { it.copy(statusMessage = "تم تفعيل النسخ الاحتياطي التلقائي من $sourceDir") }
+    }
+
+    fun loadFoldersEncryption() {
+        viewModelScope.launch {
+            runCatching { repository.fetchFoldersEncryption() }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(folderEncryption = list.associateBy { f -> f.folderID }) }
+                }
+        }
+    }
+
+    fun setFolderEncryption(folderId: String, deviceId: String, password: String, untrusted: Boolean? = null) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(actionBusy = true) }
+            runCatching { repository.setFolderEncryption(folderId, deviceId, password, untrusted) }
+                .onSuccess {
+                    _uiState.update { it.copy(actionBusy = false, statusMessage = "تم تحديث إعدادات تشفير المجلد") }
+                    loadFoldersEncryption()
+                    refresh()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(actionBusy = false, error = e.localizedMessage ?: "تعذر تحديث تشفير المجلد") }
+                }
+        }
+    }
+
+    fun lockRemoteVault() {
+        viewModelScope.launch {
+            runCatching { repository.lockRemoteVault() }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تم قفل الخزنة عن بُعد") } }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage ?: "فشل قفل الخزنة") } }
+        }
+    }
+
+    fun sendClipboardText(text: String) {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            runCatching { repository.sendEncryptedClipboard(text) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تم إرسال الحافظة مشفرة إلى الحاسوب (تنتهي خلال 5 دقائق)") } }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage ?: "فشل إرسال الحافظة") } }
+        }
+    }
+
+    fun fetchClipboardText(onLoaded: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.fetchEncryptedClipboard() }
+                .onSuccess { text ->
+                    if (text.isNullOrBlank()) {
+                        _uiState.update { it.copy(statusMessage = "لا توجد حافظة نشطة حالياً") }
+                    } else {
+                        onLoaded(text)
+                        _uiState.update { it.copy(statusMessage = "تم جلب الحافظة المشفرة") }
+                    }
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage ?: "تعذر فك تشفير الحافظة") } }
+        }
+    }
+
+    fun loadScheduler() {
+        viewModelScope.launch {
+            runCatching { repository.fetchScheduler() }
+                .onSuccess { res -> _uiState.update { it.copy(scheduler = res) } }
+        }
+    }
+
+    fun saveScheduler(cfg: com.dataspace.syncds.monitor.data.remote.SyncScheduleConfigDto) {
+        viewModelScope.launch {
+            runCatching { repository.saveScheduler(cfg) }
+                .onSuccess { res ->
+                    _uiState.update { it.copy(scheduler = res, statusMessage = "تم حفظ جدول المزامنة الذكية") }
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage ?: "فشل حفظ الجدول") } }
+        }
+    }
+
+    fun getRecoveryKey(): String = vault.getOrCreateRecoveryKey()
+    fun rotateRecoveryKey(): String = vault.rotateRecoveryKey()
+
+    fun loadLastCrashLog() {
+        val file = java.io.File(appContext.filesDir, "crash_last.txt")
+        if (file.exists()) {
+            val txt = runCatching { file.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+            _uiState.update { it.copy(lastCrashLog = txt) }
+        }
+    }
+
+    fun clearLastCrashLog() {
+        runCatching { java.io.File(appContext.filesDir, "crash_last.txt").delete() }
+        _uiState.update { it.copy(lastCrashLog = null) }
     }
 
     fun cancelAutoBackup(context: Context) {

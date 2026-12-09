@@ -2,12 +2,15 @@ package com.dataspace.syncds.monitor.ui.screens.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,6 +40,7 @@ import com.dataspace.syncds.monitor.ui.components.LiveStatusDot
 import com.dataspace.syncds.monitor.ui.components.LtrText
 import com.dataspace.syncds.monitor.ui.components.SectionCard
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     servers: List<ServerProfileEntity>,
@@ -57,7 +61,30 @@ fun SettingsScreen(
     onInstallUpdate: () -> Unit,
     onOpenUpdateBrowser: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onGetRecoveryKey: (() -> String)? = null,
+    onRotateRecoveryKey: (() -> String)? = null,
 ) {
+    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+    var revealedRecoveryKey by remember { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+
+    if (pendingDeleteId != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteId = null },
+            title = { Text("تأكيد حذف الخادم") },
+            text = { Text("سيتم حذف بيانات الخادم ومفاتيح API الخاصة به من هذا الجهاز.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = pendingDeleteId
+                    pendingDeleteId = null
+                    if (target != null) onDeleteServer(target)
+                }) { Text("حذف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteId = null }) { Text("إلغاء") }
+            },
+        )
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -111,32 +138,29 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = { onProbeServer(srv.id) },
                         enabled = !actionBusy,
-                        modifier = Modifier.weight(1f),
                     ) {
                         Text("اختبار الاتصال", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onRefreshServer(srv.id) },
-                        modifier = Modifier.weight(1f),
                     ) {
                         Text("تحديث البيانات", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onSaveWanUrl(srv.id, editingWan) },
-                        modifier = Modifier.weight(1f),
                     ) {
                         Text("حفظ", maxLines = 1)
                     }
                     OutlinedButton(
-                        onClick = { onDeleteServer(srv.id) },
-                        modifier = Modifier.weight(1f),
+                        onClick = { pendingDeleteId = srv.id },
                     ) {
                         Text("حذف", maxLines = 1)
                     }
@@ -231,12 +255,58 @@ fun SettingsScreen(
             }
         }
 
+        if (onGetRecoveryKey != null) {
+            item {
+                SectionCard {
+                    Text("مفتاح الاسترداد الآمن (Recovery Key)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "يحمي النسخة الاحتياطية لخوادمك ومفاتيحك عند التحديث. يتطلب عرض المفتاح مصادقة البصمة أو قفل الجهاز.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!revealedRecoveryKey.isNullOrBlank()) {
+                        LtrText(
+                            text = revealedRecoveryKey.orEmpty(),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(onClick = {
+                            val act = ctx as? androidx.fragment.app.FragmentActivity
+                            if (act != null) {
+                                com.dataspace.syncds.monitor.core.security.BiometricHelper.authenticate(
+                                    activity = act,
+                                    title = "تأكيد الهوية",
+                                    subtitle = "عرض مفتاح الاسترداد الآمن",
+                                    onSuccess = { revealedRecoveryKey = onGetRecoveryKey() },
+                                    onError = {},
+                                )
+                            } else {
+                                revealedRecoveryKey = onGetRecoveryKey()
+                            }
+                        }) {
+                            Text(if (revealedRecoveryKey == null) "عرض مفتاح الاسترداد" else "تحديث العرض")
+                        }
+                        if (onRotateRecoveryKey != null && revealedRecoveryKey != null) {
+                            OutlinedButton(onClick = { revealedRecoveryKey = onRotateRecoveryKey() }) {
+                                Text("تدوير المفتاح")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             SectionCard {
                 Text("المظهر", style = MaterialTheme.typography.titleMedium)
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     listOf(
                         ThemeMode.SYSTEM to "تلقائي",

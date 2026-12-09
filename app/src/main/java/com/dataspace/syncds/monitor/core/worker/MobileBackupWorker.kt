@@ -27,6 +27,34 @@ class MobileBackupWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val sourceKey = inputData.getString(KEY_SOURCE_DIR) ?: "DCIM/Camera"
         val targetFolderId = inputData.getString(KEY_TARGET_FOLDER) ?: return Result.failure()
+        val treeUriStr = inputData.getString(KEY_TREE_URI).orEmpty()
+
+        val prefs = applicationContext.getSharedPreferences("mobile_backup_uploaded", Context.MODE_PRIVATE)
+        var uploadedCount = 0
+
+        if (treeUriStr.isNotBlank()) {
+            val treeUri = runCatching { android.net.Uri.parse(treeUriStr) }.getOrNull()
+            val dir = treeUri?.let { androidx.documentfile.provider.DocumentFile.fromTreeUri(applicationContext, it) }
+            if (dir != null && dir.isDirectory) {
+                val sorted = dir.listFiles()
+                    .filter { it.isFile && !(it.name ?: "").startsWith(".") }
+                    .sortedBy { it.lastModified() }
+                    .take(50)
+                for (doc in sorted) {
+                    val name = doc.name ?: continue
+                    val stamp = "${doc.length()}_${doc.lastModified()}"
+                    val key = "${targetFolderId}_saf_$name"
+                    if (prefs.getString(key, null) == stamp) continue
+                    val ok = repository.uploadFromUri(targetFolderId, "MobileBackup/$name", doc.uri).isSuccess
+                    if (ok) {
+                        prefs.edit().putString(key, stamp).apply()
+                        uploadedCount++
+                    }
+                }
+                prefs.edit().putLong("last_run_ms", System.currentTimeMillis()).putInt("last_run_count", uploadedCount).apply()
+                return Result.success()
+            }
+        }
 
         val root = Environment.getExternalStorageDirectory()
         val srcDir = File(root, sourceKey)
@@ -34,9 +62,9 @@ class MobileBackupWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        val prefs = applicationContext.getSharedPreferences("mobile_backup_uploaded", Context.MODE_PRIVATE)
         val files = srcDir.walkTopDown()
             .filter { it.isFile && !it.name.startsWith(".") }
+            .sortedBy { it.lastModified() }
             .take(50)
             .toList()
 
@@ -50,14 +78,17 @@ class MobileBackupWorker @AssistedInject constructor(
             }.isSuccess
             if (ok) {
                 prefs.edit().putString(key, stamp).apply()
+                uploadedCount++
             }
         }
+        prefs.edit().putLong("last_run_ms", System.currentTimeMillis()).putInt("last_run_count", uploadedCount).apply()
         return Result.success()
     }
 
     companion object {
         const val KEY_SOURCE_DIR = "source_dir"
         const val KEY_TARGET_FOLDER = "target_folder"
+        const val KEY_TREE_URI = "tree_uri"
         private const val WORK_NAME = "syncds_mobile_backup"
 
         fun schedule(
@@ -65,9 +96,11 @@ class MobileBackupWorker @AssistedInject constructor(
             sourceDir: String,
             targetFolderId: String,
             wifiOnly: Boolean,
+            treeUri: String = "",
         ) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
                 .build()
             val req = PeriodicWorkRequestBuilder<MobileBackupWorker>(6, TimeUnit.HOURS)
                 .setConstraints(constraints)
@@ -75,6 +108,7 @@ class MobileBackupWorker @AssistedInject constructor(
                     workDataOf(
                         KEY_SOURCE_DIR to sourceDir,
                         KEY_TARGET_FOLDER to targetFolderId,
+                        KEY_TREE_URI to treeUri,
                     ),
                 )
                 .build()

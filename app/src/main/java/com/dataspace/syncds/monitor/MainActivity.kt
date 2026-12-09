@@ -2,7 +2,7 @@ package com.dataspace.syncds.monitor
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -52,7 +52,7 @@ import com.dataspace.syncds.monitor.ui.theme.SyncDsTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private var deepLinkUri by mutableStateOf<String?>(null)
 
@@ -60,7 +60,9 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return null
         return intent.dataString?.takeIf { it.isNotBlank() }
             ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf {
-                it.contains("STINV1:", ignoreCase = true) || it.contains("syncds://pair", ignoreCase = true)
+                it.contains("STINV2:", ignoreCase = true) ||
+                    it.contains("STINV1:", ignoreCase = true) ||
+                    it.contains("syncds://pair", ignoreCase = true)
             }
     }
 
@@ -252,6 +254,8 @@ class MainActivity : ComponentActivity() {
                                     onInstallUpdate = vm::downloadAndInstallUpdate,
                                     onOpenUpdateBrowser = vm::openUpdateInBrowser,
                                     onThemeChange = vm::setThemeMode,
+                                    onGetRecoveryKey = vm::getRecoveryKey,
+                                    onRotateRecoveryKey = vm::rotateRecoveryKey,
                                 )
                             }
                         }

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -108,11 +109,11 @@ fun FoldersScreen(
                     }
                 }
                 if (folders.isNotEmpty()) {
-                    Row(
+                    androidx.compose.foundation.lazy.LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        folders.take(3).forEach { f ->
+                        items(folders, key = { it.id }) { f ->
                             FilterChip(
                                 selected = backupTarget == f.id,
                                 onClick = { backupTarget = f.id },
@@ -265,6 +266,14 @@ fun FoldersScreen(
                 if (browseBusy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                if (!browseBusy && browseEntries.isEmpty()) {
+                    Text(
+                        "هذا المجلد فارغ.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 24.dp),
@@ -272,6 +281,7 @@ fun FoldersScreen(
                     items(browseEntries, key = { it.name + it.type }) { entry ->
                         val isDir = entry.type.contains("DIRECTORY", ignoreCase = true)
                         val relPath = if (browsingPrefix.isBlank()) entry.name else "$browsingPrefix${entry.name}"
+                        var menuOpen by remember(entry.name) { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -300,19 +310,43 @@ fun FoldersScreen(
                                 }
                             }
                             if (!isDir) {
-                                IconButton(onClick = { onDownloadFile(browsingFolderId, relPath) }) {
-                                    Icon(Icons.Default.Download, contentDescription = "تنزيل")
-                                }
-                                IconButton(onClick = { onHydrateFile(browsingFolderId, relPath) }) {
-                                    Icon(Icons.Default.CloudDownload, contentDescription = "ترطيب")
-                                }
-                                IconButton(onClick = { onDehydrateFile(browsingFolderId, relPath) }) {
-                                    Icon(Icons.Default.CloudOff, contentDescription = "تحرير المساحة")
-                                }
-                                IconButton(onClick = {
-                                    shareTarget = browsingFolderId to relPath
-                                }) {
-                                    Icon(Icons.Default.Share, contentDescription = "مشاركة")
+                                androidx.compose.foundation.layout.Box {
+                                    IconButton(onClick = { menuOpen = true }) {
+                                        Icon(androidx.compose.material.icons.Icons.Default.MoreVert, contentDescription = "إجراءات الملف")
+                                    }
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false },
+                                    ) {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("تنزيل للهاتف") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onDownloadFile(browsingFolderId, relPath)
+                                            },
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("ترطيب على الحاسوب") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onHydrateFile(browsingFolderId, relPath)
+                                            },
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("تحرير المساحة") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onDehydrateFile(browsingFolderId, relPath)
+                                            },
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("مشاركة رابط مؤقت") },
+                                            onClick = {
+                                                menuOpen = false
+                                                shareTarget = browsingFolderId to relPath
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

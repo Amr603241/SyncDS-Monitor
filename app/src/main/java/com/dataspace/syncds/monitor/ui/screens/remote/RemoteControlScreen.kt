@@ -120,8 +120,10 @@ fun RemoteControlScreen(
                     OutlinedButton(onClick = { pendingConfirm = "restart_syncds" to "إعادة تشغيل خدمة Sync DS" }, modifier = Modifier.weight(1f)) {
                         Text("إعادة Sync DS", maxLines = 1)
                     }
-                    Button(onClick = onWakeOnLan, modifier = Modifier.weight(1f)) {
-                        Text("Wake-on-LAN", maxLines = 1)
+                    if (!telemetry?.macAddress.isNullOrBlank()) {
+                        Button(onClick = onWakeOnLan, modifier = Modifier.weight(1f)) {
+                            Text("Wake-on-LAN", maxLines = 1)
+                        }
                     }
                 }
             }

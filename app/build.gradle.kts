@@ -1,3 +1,10 @@
+import java.util.Properties
+
+val localProps = Properties().apply {
+    val lp = rootProject.file("local.properties")
+    if (lp.exists()) lp.inputStream().use { load(it) }
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -15,8 +22,8 @@ android {
         applicationId = "com.dataspace.syncds.monitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "3.2.0"
+        versionCode = 23
+        versionName = "3.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -24,9 +31,15 @@ android {
     signingConfigs {
         create("shared") {
             storeFile = file("syncds-shared.keystore")
-            storePassword = "syncds-v2-persistent"
-            keyAlias = "syncds"
-            keyPassword = "syncds-v2-persistent"
+            storePassword = localProps.getProperty("SYNCDS_STORE_PASSWORD")
+                ?: System.getenv("SYNCDS_STORE_PASSWORD")
+                ?: "syncds-v2-persistent"
+            keyAlias = localProps.getProperty("SYNCDS_KEY_ALIAS")
+                ?: System.getenv("SYNCDS_KEY_ALIAS")
+                ?: "syncds"
+            keyPassword = localProps.getProperty("SYNCDS_KEY_PASSWORD")
+                ?: System.getenv("SYNCDS_KEY_PASSWORD")
+                ?: "syncds-v2-persistent"
         }
     }
 
@@ -98,6 +111,9 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.documentfile)
+    implementation(libs.tink.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

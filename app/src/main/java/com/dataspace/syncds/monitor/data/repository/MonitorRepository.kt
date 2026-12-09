@@ -188,24 +188,31 @@ class MonitorRepository @Inject constructor(
         }
 
         var lastErr: Throwable? = null
+        val x25519 = com.dataspace.syncds.monitor.core.security.SyncDsCrypto.generateX25519KeyPair()
         for (base in sanitized) {
             var capturedFp = pinnedFingerprint
             try {
-                val (resolvedUrl, pairResp) = callPairWithTofuFallback(base, pin, pinnedFingerprint) { leafFp ->
+                val (resolvedUrl, pairResp) = callPairWithTofuFallback(base, pin, x25519.publicKeyBase64, pinnedFingerprint) { leafFp ->
                     capturedFp = leafFp
                 }
-                val respLan = InviteCodec.sanitizeUrl(pairResp.lanUrl)
-                val respWan = InviteCodec.sanitizeUrl(pairResp.wanUrl)
+                val decryptedStinv2 = pairResp.stinv2.takeIf { it.isNotBlank() }?.let {
+                    InviteCodec.parseStinv2(it, x25519.privateKey)
+                }
+                val respLan = InviteCodec.sanitizeUrl(decryptedStinv2?.lanUrl ?: pairResp.lanUrl)
+                val respWan = InviteCodec.sanitizeUrl(decryptedStinv2?.wanUrl ?: pairResp.wanUrl)
                     .ifBlank { InviteCodec.sanitizeUrl(extraWanUrl) }
                     .ifBlank { if (!InviteCodec.isLanUrl(resolvedUrl) && resolvedUrl != respLan) resolvedUrl else "" }
-                val finalCert = pairResp.tlsCertSha256.ifBlank { capturedFp.orEmpty() }.ifBlank { null }
+                val finalApiKey = decryptedStinv2?.apiKey?.ifBlank { pairResp.apiKey } ?: pairResp.apiKey
+                val finalCert = (decryptedStinv2?.certSha256 ?: pairResp.tlsCertSha256)
+                    .ifBlank { capturedFp.orEmpty() }
+                    .ifBlank { null }
 
                 return connectAndSave(
-                    name = name.ifBlank { pairResp.deviceName },
+                    name = name.ifBlank { decryptedStinv2?.name ?: pairResp.deviceName },
                     lanUrl = respLan.ifBlank { if (InviteCodec.isLanUrl(resolvedUrl)) resolvedUrl else "" },
                     wanUrl = respWan,
-                    apiKey = pairResp.apiKey,
-                    macAddress = pairResp.macAddress,
+                    apiKey = finalApiKey,
+                    macAddress = decryptedStinv2?.macAddress?.ifBlank { pairResp.macAddress } ?: pairResp.macAddress,
                     pinnedFingerprint = finalCert,
                 )
             } catch (certEx: UntrustedServerCertException) {
@@ -220,18 +227,19 @@ class MonitorRepository @Inject constructor(
     private suspend fun callPairWithTofuFallback(
         url: String,
         pin: String,
+        clientPubKey: String,
         pinnedFp: String?,
         onLeafCaptured: (String) -> Unit,
     ): Pair<String, com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto> {
         suspend fun attempt(targetUrl: String): com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto {
             return try {
                 resolver.buildService(targetUrl, apiKey = null, pinnedFingerprint = pinnedFp, connectTimeoutMs = 3000L)
-                    .postMonitorPair(MonitorPairRequestDto(pin))
+                    .postMonitorPair(MonitorPairRequestDto(pin = pin, clientPubKey = clientPubKey))
             } catch (certEx: UntrustedServerCertException) {
                 if (pinnedFp != null) throw certEx
                 val leaf = certEx.sha256Fingerprint
                 val resp = resolver.buildService(targetUrl, apiKey = null, pinnedFingerprint = leaf, connectTimeoutMs = 3000L)
-                    .postMonitorPair(MonitorPairRequestDto(pin))
+                    .postMonitorPair(MonitorPairRequestDto(pin = pin, clientPubKey = clientPubKey))
                 if (resp.tlsCertSha256.isNotBlank() &&
                     VaultStorage.normalizeFingerprint(resp.tlsCertSha256) != VaultStorage.normalizeFingerprint(leaf)
                 ) {
@@ -398,12 +406,15 @@ class MonitorRepository @Inject constructor(
             if (relativePath.contains("..") || relativePath.any { it == '\r' || it == '\n' || it == '\u0000' }) {
                 throw IOException("مسار الملف غير صالح")
             }
-            val safeName = relativePath.substringAfterLast('/').ifBlank { "file.bin" }
-            val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-            val outFile = File(dir, safeName).canonicalFile
-            if (!outFile.path.startsWith(dir.canonicalPath)) {
+            val cleanFolder = folderId.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "default" }
+            val cleanRel = relativePath.trimStart('/').replace('\\', '/').ifBlank { "file.bin" }
+            val dir = File(context.cacheDir, "downloads/$cleanFolder").apply { mkdirs() }
+            val outFile = File(dir, cleanRel).canonicalFile
+            val dirPrefix = dir.canonicalPath.trimEnd(File.separatorChar) + File.separatorChar
+            if (!outFile.path.startsWith(dirPrefix)) {
                 throw IOException("مسار الملف غير مصرح به")
             }
+            outFile.parentFile?.mkdirs()
             val body = execute(srv) { it.downloadFile(folderId, relativePath) }
             body.byteStream().use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
@@ -412,9 +423,25 @@ class MonitorRepository @Inject constructor(
         }
     }
 
-    suspend fun createShareLink(folderId: String, relativePath: String, password: String = "", ttlMinutes: Int = 60): String = withActiveServer { srv ->
+    suspend fun createShareLink(
+        folderId: String,
+        relativePath: String,
+        password: String = "",
+        ttlMinutes: Int = 60,
+        maxDownloads: Int = 0,
+        encryptAtRest: Boolean = false,
+    ): String = withActiveServer { srv ->
         val res = execute(srv) {
-            it.createShareLink(ShareLinkRequestDto(folder = folderId, path = relativePath, ttlMinutes = ttlMinutes, password = password))
+            it.createShareLink(
+                ShareLinkRequestDto(
+                    folder = folderId,
+                    path = relativePath,
+                    ttlMinutes = ttlMinutes,
+                    password = password,
+                    maxDownloads = maxDownloads,
+                    encryptAtRest = encryptAtRest && password.isNotBlank(),
+                ),
+            )
         }
         val base = (if (activePath.value == PathKind.WAN && srv.wanUrl.isNotBlank()) srv.wanUrl else srv.lanUrl)
             .ifBlank { srv.wanUrl }
@@ -508,34 +535,114 @@ class MonitorRepository @Inject constructor(
         execute(srv) { it.postFileDehydrate(VirtualFileOpRequestDto(folderID = folderId, path = relativePath)) }
     }
 
-    suspend fun uploadLocalFile(folderId: String, relativePath: String, file: File) = withActiveServer { srv ->
+    suspend fun uploadLocalFile(
+        folderId: String,
+        relativePath: String,
+        file: File,
+        encryptPassword: String? = null,
+    ) = withActiveServer { srv ->
         val body = file.asRequestBody("application/octet-stream".toMediaTypeOrNull())
-        execute(srv) { it.postUploadFile(folderId, relativePath, body) }
+        val e2eeFlag = if (!encryptPassword.isNullOrBlank()) 1 else 0
+        execute(srv) { it.postUploadFile(folderId, relativePath, body, e2ee = e2eeFlag, encryptPassword = encryptPassword) }
     }
 
-    suspend fun uploadFromUri(folderId: String, prefix: String, uri: android.net.Uri): String = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        var fileName = "upload_${System.currentTimeMillis()}"
-        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) fileName = c.getString(idx).orEmpty().ifBlank { fileName }
+    suspend fun uploadFromUri(
+        folderId: String,
+        prefix: String,
+        uri: android.net.Uri,
+        encryptPassword: String? = null,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cr = context.contentResolver
+            var fileName = "upload_${System.currentTimeMillis()}"
+            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) fileName = c.getString(idx).orEmpty().ifBlank { fileName }
+                }
+            }
+            val safeName = fileName.replace("/", "_").replace("..", "_")
+            val tmpDir = File(context.cacheDir, "uploads").apply { mkdirs() }
+            val tmpFile = File.createTempFile("up_", "_$safeName", tmpDir)
+            try {
+                cr.openInputStream(uri)?.use { input ->
+                    tmpFile.outputStream().use { out -> input.copyTo(out) }
+                } ?: throw IOException("تعذر قراءة الملف المختار")
+                val relPath = if (prefix.isBlank()) safeName else "${prefix.trimEnd('/')}/$safeName"
+                uploadLocalFile(folderId, relPath, tmpFile, encryptPassword = encryptPassword)
+                safeName
+            } finally {
+                tmpFile.delete()
             }
         }
-        val safeName = fileName.replace("/", "_").replace("..", "_")
-        val tmpDir = File(context.cacheDir, "uploads").apply { mkdirs() }
-        val tmpFile = File(tmpDir, safeName)
-        try {
-            resolver.openInputStream(uri)?.use { input ->
-                tmpFile.outputStream().use { out -> input.copyTo(out) }
-            } ?: throw IOException("تعذر قراءة الملف المختار")
-            val relPath = if (prefix.isBlank()) safeName else "${prefix.trimEnd('/')}/$safeName"
-            uploadLocalFile(folderId, relPath, tmpFile)
-            safeName
-        } finally {
-            tmpFile.delete()
+    }
+
+    suspend fun fetchFoldersEncryption(): List<com.dataspace.syncds.monitor.data.remote.FolderEncryptionStatusDto> =
+        withActiveServer { srv -> execute(srv) { it.getFoldersEncryption().folders } }
+
+    suspend fun setFolderEncryption(
+        folderId: String,
+        deviceId: String = "",
+        password: String = "",
+        untrusted: Boolean? = null,
+        sensitiveVault: Boolean? = null,
+    ) = withActiveServer { srv ->
+        execute(srv) {
+            it.postFoldersEncryption(
+                com.dataspace.syncds.monitor.data.remote.SetFolderEncryptionRequestDto(
+                    folderID = folderId,
+                    deviceID = deviceId,
+                    password = password,
+                    untrusted = untrusted,
+                    sensitiveVault = sensitiveVault,
+                ),
+            )
         }
     }
+
+    suspend fun lockRemoteVault() = withActiveServer { srv ->
+        execute(srv) { it.postVaultLock() }
+    }
+
+    suspend fun sendEncryptedClipboard(plainText: String) = withActiveServer { srv ->
+        val key = getOrCreateClipboardKey(srv.id)
+        val sealed = com.dataspace.syncds.monitor.core.security.SyncDsCrypto.sealWithKey(key, plainText.toByteArray(Charsets.UTF_8))
+        val b64 = java.util.Base64.getEncoder().encodeToString(sealed)
+        execute(srv) {
+            it.postClipboard(
+                com.dataspace.syncds.monitor.data.remote.ClipboardPayloadDto(
+                    ciphertext = b64,
+                    alg = "xchacha20-poly1305",
+                    senderDevice = android.os.Build.MODEL ?: "Android",
+                ),
+            )
+        }
+    }
+
+    suspend fun fetchEncryptedClipboard(): String? = withActiveServer { srv ->
+        val res = execute(srv) { it.getClipboard() }
+        if (!res.available || res.ciphertext.isBlank()) return@withActiveServer null
+        val key = getOrCreateClipboardKey(srv.id)
+        val sealed = java.util.Base64.getDecoder().decode(res.ciphertext)
+        String(com.dataspace.syncds.monitor.core.security.SyncDsCrypto.openWithKey(key, sealed), Charsets.UTF_8)
+    }
+
+    private fun getOrCreateClipboardKey(serverId: String): ByteArray {
+        val existing = vault.getClipboardKey(serverId)
+        if (!existing.isNullOrBlank()) {
+            return java.util.Base64.getDecoder().decode(existing)
+        }
+        val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        vault.saveClipboardKey(serverId, java.util.Base64.getEncoder().encodeToString(key))
+        return key
+    }
+
+    suspend fun fetchScheduler() = withActiveServer { srv -> execute(srv) { it.getScheduler() } }
+
+    suspend fun saveScheduler(cfg: com.dataspace.syncds.monitor.data.remote.SyncScheduleConfigDto) =
+        withActiveServer { srv -> execute(srv) { it.postScheduler(cfg) } }
+
+    suspend fun fetchWidgetSummary() = withActiveServer { srv -> execute(srv) { it.getWidgetSummary() } }
 
     suspend fun fetchRemoteTelemetry(): RemoteTelemetryDto = withActiveServer { srv ->
         execute(srv) { it.getRemoteTelemetry() }

@@ -23,6 +23,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -241,8 +246,25 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    var confirmPauseAll by remember { mutableStateOf(false) }
+                    if (confirmPauseAll) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirmPauseAll = false },
+                            title = { Text("إيقاف جميع المزامنات") },
+                            text = { Text("هل تريد إيقاف المزامنة مؤقتاً لجميع الأجهزة والمجلدات؟") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmPauseAll = false
+                                    onGlobalCommand("pause_all")
+                                }) { Text("إيقاف الكل") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmPauseAll = false }) { Text("إلغاء") }
+                            },
+                        )
+                    }
                     OutlinedButton(
-                        onClick = { onGlobalCommand("pause_all") },
+                        onClick = { confirmPauseAll = true },
                         enabled = !state.loading,
                         modifier = Modifier.weight(1f),
                     ) {

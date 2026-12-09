@@ -60,18 +60,23 @@ class SyncDsWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java).repository()
-        val snap = runCatching { repo.fetchDashboard() }.getOrNull()
+        val summary = runCatching { repo.fetchWidgetSummary() }.getOrNull()
+        val pathKind = repo.activePath.value
+        val activeName = repo.observeActiveServer()
         provideContent {
-            WidgetContent(snap)
+            WidgetContent(summary, pathKind)
         }
     }
 
     @Composable
-    private fun WidgetContent(snap: DashboardSnapshot?) {
-        val bg = ColorProvider(Color(0xFF14171C))
-        val textPrimary = ColorProvider(Color(0xFFF1F3F5))
-        val textMuted = ColorProvider(Color(0xFF939CA8))
-        val accent = ColorProvider(Color(0xFF3B82F6))
+    private fun WidgetContent(
+        summary: com.dataspace.syncds.monitor.data.remote.WidgetSummaryDto?,
+        pathKind: PathKind?,
+    ) {
+        val bg = androidx.glance.color.ColorProvider(day = Color(0xFFF6F7F9), night = Color(0xFF14171C))
+        val textPrimary = androidx.glance.color.ColorProvider(day = Color(0xFF111827), night = Color(0xFFF1F3F5))
+        val textMuted = androidx.glance.color.ColorProvider(day = Color(0xFF4B5563), night = Color(0xFF939CA8))
+        val accent = androidx.glance.color.ColorProvider(day = Color(0xFF2563EB), night = Color(0xFF3B82F6))
 
         Column(
             modifier = GlanceModifier
@@ -86,12 +91,12 @@ class SyncDsWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = snap?.serverName ?: "Sync DS",
+                    text = "Sync DS",
                     style = TextStyle(color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium),
                 )
                 Spacer(modifier = GlanceModifier.defaultWeight())
                 Text(
-                    text = when (snap?.pathKind) {
+                    text = when (pathKind) {
                         PathKind.LAN -> "LAN"
                         PathKind.WAN -> "WAN"
                         null -> "--"
@@ -101,13 +106,13 @@ class SyncDsWidget : GlanceAppWidget() {
             }
             Spacer(modifier = GlanceModifier.height(6.dp))
             Text(
-                text = if (snap != null) "الصحة ${snap.healthScore}% · الأجهزة ${snap.connectedDevices}/${snap.totalDevices}" else "غير متصل",
+                text = if (summary != null) "الصحة ${summary.healthScore}% · الأجهزة ${summary.onlineDevices}/${summary.totalDevices}" else "غير متصل",
                 style = TextStyle(color = textMuted, fontSize = 12.sp),
             )
-            if (snap != null) {
+            if (summary != null) {
                 Spacer(modifier = GlanceModifier.height(4.dp))
                 Text(
-                    text = "↓ ${formatBytes(snap.inBytesTotal)}  ↑ ${formatBytes(snap.outBytesTotal)}",
+                    text = if (summary.tunnelActive) "النفق الخارجي نشط" else "↓ ${formatBytes(summary.inBytesTotal)}  ↑ ${formatBytes(summary.outBytesTotal)}",
                     style = TextStyle(color = textMuted, fontSize = 11.sp),
                 )
             }
