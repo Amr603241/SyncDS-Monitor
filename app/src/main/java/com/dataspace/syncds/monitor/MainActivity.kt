@@ -23,6 +23,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.dataspace.syncds.monitor.core.network.PathKind
+import com.dataspace.syncds.monitor.ui.components.DotState
+import com.dataspace.syncds.monitor.ui.components.LiveStatusDot
+import com.dataspace.syncds.monitor.ui.components.StatusPill
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -114,6 +120,25 @@ class MainActivity : ComponentActivity() {
                                         },
                                     )
                                 },
+                                actions = {
+                                    val msText = latencyMs?.let { " · ${it}ms" } ?: ""
+                                    val (label, dotState) = when (activePath) {
+                                        PathKind.LAN -> "متصل محلياً LAN$msText" to DotState.HEALTHY
+                                        PathKind.WAN -> "متصل عن بُعد WAN$msText" to DotState.ACTIVE
+                                        null -> "غير متصل" to DotState.WARN
+                                    }
+                                    androidx.compose.foundation.layout.Row(
+                                        modifier = Modifier.padding(end = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        LiveStatusDot(state = dotState)
+                                        Text(
+                                            text = label,
+                                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                },
                             )
                         },
                         bottomBar = {
@@ -192,10 +217,13 @@ class MainActivity : ComponentActivity() {
                                 )
                                 else -> SettingsScreen(
                                     servers = servers,
+                                    probeResults = uiState.probeResults,
+                                    actionBusy = uiState.actionBusy,
                                     themeMode = themeMode,
                                     updateInfo = uiState.updateInfo,
                                     updateProgress = uiState.updateProgress,
                                     onSelectServer = vm::setActiveServer,
+                                    onProbeServer = vm::probeServer,
                                     onRefreshServer = vm::refreshServerEndpoints,
                                     onSaveWanUrl = vm::updateWanUrl,
                                     onConfigurePersistentTunnel = { tok, url -> vm.toggleTunnel(true, tok, url) },

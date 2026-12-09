@@ -482,6 +482,16 @@ class MonitorRepository @Inject constructor(
         return true
     }
 
+    suspend fun probeServer(serverId: String): List<com.dataspace.syncds.monitor.core.network.EndpointProbeResult> {
+        val srv = serverDao.getById(serverId) ?: return emptyList()
+        val apiKey = vault.getApiKey(serverId)
+        val fp = vault.getCertFingerprint(serverId)
+        val targets = (listOf(srv.lanUrl) + srv.allWanUrls()).filter { it.isNotBlank() }.distinct()
+        return coroutineScope {
+            targets.map { url -> async { resolver.probeEndpoint(url, apiKey, fp) } }.awaitAll()
+        }
+    }
+
     suspend fun sendWakeOnLan(): Boolean {
         val srv = serverDao.getActive() ?: return false
         if (srv.macAddress.isBlank()) return false

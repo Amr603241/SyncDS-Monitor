@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="22"
+        android:translateY="22">
+        <!-- Top sync arc -->
+        <path
+            android:pathData="M19,22.5 A14,14 0 0 1 41.5,18"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.6" />
+        <!-- Bottom sync arc -->
+        <path
+            android:pathData="M45,41.5 A14,14 0 0 1 22.5,46"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.6" />
+        <!-- Top arrowhead -->
+        <path
+            android:pathData="M38.5,13.5 L42.5,18.2 L37,21"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3" />
+        <!-- Bottom arrowhead -->
+        <path
+            android:pathData="M25.5,50.5 L21.5,45.8 L27,43"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3" />
+        <!-- Connecting link -->
+        <path
+            android:pathData="M27,32 L37,32"
+            android:strokeColor="#FFBAE6FD"
+            android:strokeLineCap="round"
+            android:strokeWidth="2.8" />
+        <!-- Left peer node -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M23,28.2 A3.8,3.8 0 1 1 23,35.8 A3.8,3.8 0 1 1 23,28.2 Z" />
+        <!-- Right peer node -->
+        <path
+            android:fillColor="#FFE0F2FE"
+            android:pathData="M41,28.2 A3.8,3.8 0 1 1 41,35.8 A3.8,3.8 0 1 1 41,28.2 Z" />
+    </group>
+</vector>

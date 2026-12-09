@@ -72,4 +72,24 @@ class ConnectionResolverTest {
             liveWan.shutdown()
         }
     }
+
+    @Test
+    fun `probeEndpoint reports reachable 401 and refused cleanly`() = runTest {
+        val srv = MockWebServer()
+        srv.enqueue(MockResponse().setResponseCode(200).setBody("""{"myID":"OK"}"""))
+        srv.enqueue(MockResponse().setResponseCode(401))
+        srv.start()
+        val url = srv.url("/").toString().trimEnd('/')
+        val resolver = ConnectionResolver.forTest(VaultStorage.inMemoryForTest(), Json { ignoreUnknownKeys = true })
+        try {
+            val okRes = resolver.probeEndpoint(url, "k")
+            org.junit.Assert.assertTrue(okRes.reachable)
+
+            val unauthRes = resolver.probeEndpoint(url, "bad")
+            org.junit.Assert.assertFalse(unauthRes.reachable)
+            org.junit.Assert.assertTrue(unauthRes.detail.contains("401"))
+        } finally {
+            srv.shutdown()
+        }
+    }
 }

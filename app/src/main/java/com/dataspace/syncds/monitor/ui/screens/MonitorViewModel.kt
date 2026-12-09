@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dataspace.syncds.monitor.core.network.EndpointProbeResult
 import com.dataspace.syncds.monitor.core.network.PathKind
 import com.dataspace.syncds.monitor.core.security.ThemeMode
 import com.dataspace.syncds.monitor.core.security.VaultStorage
@@ -35,9 +36,11 @@ import javax.inject.Inject
 
 data class MainUiState(
     val loading: Boolean = false,
+    val actionBusy: Boolean = false,
     val snapshot: DashboardSnapshot? = null,
     val error: String? = null,
     val statusMessage: String? = null,
+    val probeResults: Map<String, List<EndpointProbeResult>> = emptyMap(),
     val updateInfo: AppUpdateInfo? = null,
     val updateDismissed: Boolean = false,
     val updateProgress: Float? = null,
@@ -345,6 +348,21 @@ class MonitorViewModel @Inject constructor(
                 if (ok) it.copy(statusMessage = "تم إرسال إشارة إيقاظ الحاسوب (WOL)")
                 else it.copy(error = "تعذر إرسال إشارة WOL (تأكد من حفظ عنوان MAC)")
             }
+        }
+    }
+
+    fun probeServer(serverId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(actionBusy = true) }
+            runCatching { repository.probeServer(serverId) }
+                .onSuccess { list ->
+                    _uiState.update { st ->
+                        st.copy(actionBusy = false, probeResults = st.probeResults + (serverId to list))
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(actionBusy = false, error = e.localizedMessage) }
+                }
         }
     }
 

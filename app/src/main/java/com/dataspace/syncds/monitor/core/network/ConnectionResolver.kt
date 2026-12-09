@@ -48,6 +48,13 @@ data class EndpointResult<T>(
     val pathKind: PathKind,
 )
 
+data class EndpointProbeResult(
+    val url: String,
+    val reachable: Boolean,
+    val latencyMs: Long = 0L,
+    val detail: String = "",
+)
+
 class UntrustedServerCertException(
     val sha256Fingerprint: String,
     val subject: String,
@@ -155,6 +162,40 @@ class ConnectionResolver private constructor(
             }
             true
         }.getOrDefault(false)
+    }
+
+    suspend fun probeEndpoint(
+        rawUrl: String,
+        apiKey: String?,
+        pinnedFingerprint: String? = null,
+    ): EndpointProbeResult {
+        val url = InviteCodec.sanitizeUrl(rawUrl)
+        if (url.isBlank()) {
+            return EndpointProbeResult(rawUrl, false, detail = "عنوان غير صالح")
+        }
+        val t0 = System.currentTimeMillis()
+        return try {
+            val svc = buildService(url, apiKey, pinnedFingerprint, connectTimeoutMs = 3500L)
+            svc.getSystemStatus()
+            val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            EndpointProbeResult(url, true, ms, "متصل (${ms}ms)")
+        } catch (ex: HttpException) {
+            val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val reason = if (ex.code() == 401 || ex.code() == 403) "${ex.code()} Unauthorized" else "HTTP ${ex.code()}"
+            EndpointProbeResult(url, false, ms, reason)
+        } catch (ex: UntrustedServerCertException) {
+            EndpointProbeResult(url, false, detail = "SSL غير موثوق")
+        } catch (ex: java.net.SocketTimeoutException) {
+            EndpointProbeResult(url, false, detail = "Timeout")
+        } catch (ex: java.net.ConnectException) {
+            EndpointProbeResult(url, false, detail = "Refused")
+        } catch (ex: java.net.UnknownHostException) {
+            EndpointProbeResult(url, false, detail = "DNS")
+        } catch (ex: javax.net.ssl.SSLException) {
+            EndpointProbeResult(url, false, detail = "SSL")
+        } catch (ex: Throwable) {
+            EndpointProbeResult(url, false, detail = ex.localizedMessage ?: "خطأ")
+        }
     }
 
     companion object {

@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.dataspace.syncds.monitor.BuildConfig
+import com.dataspace.syncds.monitor.core.network.EndpointProbeResult
 import com.dataspace.syncds.monitor.core.security.ThemeMode
 import com.dataspace.syncds.monitor.core.update.AppUpdateInfo
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
@@ -39,10 +40,13 @@ import com.dataspace.syncds.monitor.ui.components.SectionCard
 @Composable
 fun SettingsScreen(
     servers: List<ServerProfileEntity>,
+    probeResults: Map<String, List<EndpointProbeResult>>,
+    actionBusy: Boolean,
     themeMode: ThemeMode,
     updateInfo: AppUpdateInfo?,
     updateProgress: Float?,
     onSelectServer: (String) -> Unit,
+    onProbeServer: (String) -> Unit,
     onRefreshServer: (String) -> Unit,
     onSaveWanUrl: (String, String) -> Unit,
     onConfigurePersistentTunnel: (String, String) -> Unit,
@@ -112,6 +116,13 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
+                        onClick = { onProbeServer(srv.id) },
+                        enabled = !actionBusy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("اختبار الاتصال", maxLines = 1)
+                    }
+                    OutlinedButton(
                         onClick = { onRefreshServer(srv.id) },
                         modifier = Modifier.weight(1f),
                     ) {
@@ -121,13 +132,27 @@ fun SettingsScreen(
                         onClick = { onSaveWanUrl(srv.id, editingWan) },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("حفظ الرابط", maxLines = 1)
+                        Text("حفظ", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onDeleteServer(srv.id) },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("حذف", maxLines = 1)
+                    }
+                }
+                probeResults[srv.id]?.forEach { probe ->
+                    val statusColor = if (probe.reachable) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        LtrText(probe.url, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                        Text(
+                            text = if (probe.reachable) "✓ ${probe.detail}" else "✗ ${probe.detail}",
+                            color = statusColor,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                 }
                 if (srv.isActive) {
