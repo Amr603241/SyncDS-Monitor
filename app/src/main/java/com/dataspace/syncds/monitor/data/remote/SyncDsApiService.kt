@@ -159,4 +159,13 @@ interface SyncDsApiService {
 
     @GET("rest/syncds/widget/summary")
     suspend fun getWidgetSummary(): WidgetSummaryDto
+
+    @GET("rest/syncds/versions/list")
+    suspend fun getVersionsList(@Query("folder") folderId: String, @Query("q") query: String = ""): VersionsListResponseDto
+
+    @POST("rest/syncds/versions/restore")
+    suspend fun postRestoreVersion(@Body body: RestoreVersionRequestDto)
+
+    @GET("rest/syncds/alerts/feed")
+    suspend fun getAlertsFeed(): AlertsFeedResponseDto
 }

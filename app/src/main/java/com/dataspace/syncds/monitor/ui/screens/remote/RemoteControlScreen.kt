@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,8 +38,11 @@ fun RemoteControlScreen(
     onRefresh: () -> Unit,
     onPowerCommand: (String) -> Unit,
     onWakeOnLan: () -> Unit,
+    onSendClipboard: (String) -> Unit = {},
+    onFetchClipboard: ((String) -> Unit) -> Unit = {},
 ) {
     var pendingConfirm by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var clipboardText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         onRefresh()
@@ -125,6 +129,32 @@ fun RemoteControlScreen(
                             Text("Wake-on-LAN", maxLines = 1)
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            SectionCard {
+                Text("الحافظة المشفرة (E2EE Clipboard)", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = clipboardText,
+                    onValueChange = { clipboardText = it },
+                    label = { Text("نص أو رابط مشفّر (ينتهي خلال 5 دقائق)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onSendClipboard(clipboardText) },
+                        enabled = clipboardText.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("إرسال للحاسوب") }
+                    OutlinedButton(
+                        onClick = { onFetchClipboard { loaded -> clipboardText = loaded } },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("جلب من الحاسوب") }
                 }
             }
         }

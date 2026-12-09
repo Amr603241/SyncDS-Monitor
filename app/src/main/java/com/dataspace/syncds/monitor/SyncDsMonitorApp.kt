@@ -29,5 +29,6 @@ class SyncDsMonitorApp : Application(), Configuration.Provider {
             }
             prev?.uncaughtException(thread, throwable)
         }
+        runCatching { com.dataspace.syncds.monitor.core.worker.AlertsCheckWorker.schedule(this) }
     }
 }

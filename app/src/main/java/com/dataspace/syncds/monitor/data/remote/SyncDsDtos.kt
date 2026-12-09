@@ -291,3 +291,40 @@ data class WidgetSummaryDto(
     val pausedFolders: Int = 0,
 )
 
+@Serializable
+data class StVersionEntryDto(
+    val versionFile: String = "",
+    val relativePath: String = "",
+    val size: Long = 0L,
+    val modTime: String = "",
+)
+
+@Serializable
+data class VersionsListResponseDto(
+    val folderID: String = "",
+    val versions: List<StVersionEntryDto> = emptyList(),
+)
+
+@Serializable
+data class RestoreVersionRequestDto(
+    val folderID: String,
+    val versionFile: String,
+    val targetPath: String = "",
+)
+
+@Serializable
+data class AlertFeedItemDto(
+    val id: String = "",
+    val severity: String = "info",
+    val category: String = "",
+    val title: String = "",
+    val detail: String = "",
+    val folderID: String = "",
+)
+
+@Serializable
+data class AlertsFeedResponseDto(
+    val alerts: List<AlertFeedItemDto> = emptyList(),
+    val count: Int = 0,
+)
+

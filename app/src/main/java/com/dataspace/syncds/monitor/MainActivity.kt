@@ -226,6 +226,11 @@ class MainActivity : FragmentActivity() {
                                     onShareFile = vm::createShareLink,
                                     onScheduleBackup = { src, dst, wifiOnly -> vm.scheduleAutoBackup(context, src, dst, wifiOnly) },
                                     onCancelBackup = { vm.cancelAutoBackup(context) },
+                                    versions = uiState.folderVersions,
+                                    scheduler = uiState.scheduler,
+                                    onLoadVersions = vm::loadFolderVersions,
+                                    onRestoreVersion = vm::restoreFolderVersion,
+                                    onSaveScheduler = vm::saveScheduler,
                                 )
                                 3 -> RemoteControlScreen(
                                     telemetry = uiState.remoteTelemetry,
@@ -234,6 +239,8 @@ class MainActivity : FragmentActivity() {
                                     onRefresh = vm::loadRemoteControlData,
                                     onPowerCommand = vm::sendPowerCommand,
                                     onWakeOnLan = vm::sendWakeOnLan,
+                                    onSendClipboard = vm::sendClipboardText,
+                                    onFetchClipboard = vm::fetchClipboardText,
                                 )
                                 else -> SettingsScreen(
                                     servers = servers,
@@ -256,6 +263,8 @@ class MainActivity : FragmentActivity() {
                                     onThemeChange = vm::setThemeMode,
                                     onGetRecoveryKey = vm::getRecoveryKey,
                                     onRotateRecoveryKey = vm::rotateRecoveryKey,
+                                    onExportVault = vm::exportVaultToUri,
+                                    onImportVault = vm::importVaultFromUri,
                                 )
                             }
                         }

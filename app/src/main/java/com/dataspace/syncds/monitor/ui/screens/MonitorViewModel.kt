@@ -56,6 +56,7 @@ data class MainUiState(
     val scheduler: com.dataspace.syncds.monitor.data.remote.SchedulerResponseDto? = null,
     val busyDeviceIds: Set<String> = emptySet(),
     val lastCrashLog: String? = null,
+    val folderVersions: List<com.dataspace.syncds.monitor.data.remote.StVersionEntryDto> = emptyList(),
 )
 
 @HiltViewModel
@@ -556,6 +557,58 @@ class MonitorViewModel @Inject constructor(
     fun clearLastCrashLog() {
         runCatching { java.io.File(appContext.filesDir, "crash_last.txt").delete() }
         _uiState.update { it.copy(lastCrashLog = null) }
+    }
+
+    fun loadFolderVersions(folderId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true) }
+            runCatching { repository.fetchVersionsList(folderId) }
+                .onSuccess { list -> _uiState.update { it.copy(browseBusy = false, folderVersions = list) } }
+                .onFailure { e -> _uiState.update { it.copy(browseBusy = false, error = e.localizedMessage ?: "تعذر جلب الإصدارات") } }
+        }
+    }
+
+    fun restoreFolderVersion(folderId: String, versionFile: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true) }
+            runCatching { repository.restoreVersion(folderId, versionFile) }
+                .onSuccess {
+                    _uiState.update { it.copy(browseBusy = false, statusMessage = "تمت استعادة النسخة السابقة بنجاح") }
+                    loadFolderVersions(folderId)
+                    openFolderBrowser(folderId, _uiState.value.browsingPrefix)
+                }
+                .onFailure { e -> _uiState.update { it.copy(browseBusy = false, error = e.localizedMessage ?: "فشلت استعادة النسخة") } }
+        }
+    }
+
+    fun exportVaultToUri(uri: android.net.Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val bundle = vault.exportRecoveryBundle() ?: throw IllegalStateException("لا توجد خوادم محفوظة لتصديرها")
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bundle.toByteArray(Charsets.UTF_8))
+                } ?: throw IllegalStateException("تعذر الكتابة إلى الملف")
+            }.onSuccess {
+                _uiState.update { it.copy(statusMessage = "تم تصدير ملف الخزنة المشفّر بنجاح") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(error = e.localizedMessage ?: "فشل تصدير الخزنة") }
+            }
+        }
+    }
+
+    fun importVaultFromUri(recoveryKey: String, uri: android.net.Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val raw = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    ?: throw IllegalStateException("تعذر قراءة الملف")
+                vault.importRecoveryBundle(recoveryKey, raw)
+                    ?: throw IllegalStateException("مفتاح الاسترداد غير صحيح أو الملف تالف")
+            }.onSuccess {
+                _uiState.update { it.copy(statusMessage = "تم استيراد الخزنة المشفرة بنجاح") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(error = e.localizedMessage ?: "فشل استيراد الخزنة") }
+            }
+        }
     }
 
     fun cancelAutoBackup(context: Context) {

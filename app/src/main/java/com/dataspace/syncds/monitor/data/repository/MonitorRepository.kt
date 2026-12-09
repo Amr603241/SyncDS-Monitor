@@ -644,6 +644,24 @@ class MonitorRepository @Inject constructor(
 
     suspend fun fetchWidgetSummary() = withActiveServer { srv -> execute(srv) { it.getWidgetSummary() } }
 
+    suspend fun fetchVersionsList(folderId: String, query: String = "") =
+        withActiveServer { srv -> execute(srv) { it.getVersionsList(folderId, query).versions } }
+
+    suspend fun restoreVersion(folderId: String, versionFile: String, targetPath: String = "") =
+        withActiveServer { srv ->
+            execute(srv) {
+                it.postRestoreVersion(
+                    com.dataspace.syncds.monitor.data.remote.RestoreVersionRequestDto(
+                        folderID = folderId,
+                        versionFile = versionFile,
+                        targetPath = targetPath,
+                    ),
+                )
+            }
+        }
+
+    suspend fun fetchAlertsFeed() = withActiveServer { srv -> execute(srv) { it.getAlertsFeed().alerts } }
+
     suspend fun fetchRemoteTelemetry(): RemoteTelemetryDto = withActiveServer { srv ->
         execute(srv) { it.getRemoteTelemetry() }
     }

@@ -78,15 +78,25 @@ fun FoldersScreen(
     onShareFile: (String, String, String, (String) -> Unit) -> Unit,
     onScheduleBackup: (String, String, Boolean) -> Unit,
     onCancelBackup: () -> Unit,
+    versions: List<com.dataspace.syncds.monitor.data.remote.StVersionEntryDto> = emptyList(),
+    scheduler: com.dataspace.syncds.monitor.data.remote.SchedulerResponseDto? = null,
+    onLoadVersions: (String) -> Unit = {},
+    onRestoreVersion: (String, String) -> Unit = { _, _ -> },
+    onSaveScheduler: (com.dataspace.syncds.monitor.data.remote.SyncScheduleConfigDto) -> Unit = {},
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var showAddFolder by remember { mutableStateOf(false) }
     var shareTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var backupSource by remember { mutableStateOf("DCIM/Camera") }
+    var selectedSources by remember { mutableStateOf(setOf("DCIM/Camera")) }
+    val backupSource = selectedSources.joinToString(",")
     var backupTarget by remember(folders) { mutableStateOf(folders.firstOrNull()?.id.orEmpty()) }
     var backupWifiOnly by remember { mutableStateOf(true) }
+    var showVersionsTab by remember { mutableStateOf(false) }
+    var schedEnabled by remember(scheduler) { mutableStateOf(scheduler?.schedule?.enabled == true) }
+    var schedStart by remember(scheduler) { mutableStateOf(scheduler?.schedule?.quietStart ?: "23:00") }
+    var schedEnd by remember(scheduler) { mutableStateOf(scheduler?.schedule?.quietEnd ?: "07:00") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -102,8 +112,14 @@ fun FoldersScreen(
                 ) {
                     listOf("DCIM/Camera" to "الكاميرا", "Documents" to "المستندات", "Download" to "التنزيلات").forEach { (dir, label) ->
                         FilterChip(
-                            selected = backupSource == dir,
-                            onClick = { backupSource = dir },
+                            selected = dir in selectedSources,
+                            onClick = {
+                                selectedSources = if (dir in selectedSources && selectedSources.size > 1) {
+                                    selectedSources - dir
+                                } else {
+                                    selectedSources + dir
+                                }
+                            },
                             label = { Text(label) },
                         )
                     }
@@ -168,7 +184,51 @@ fun FoldersScreen(
                 }
             }
         } else {
-            items(folders, key = { it.id }) { folder ->
+            item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("جدولة المزامنة الذكية", style = MaterialTheme.typography.titleMedium)
+                    Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = schedStart,
+                        onValueChange = { schedStart = it },
+                        label = { Text("بدء الهدوء") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = schedEnd,
+                        onValueChange = { schedEnd = it },
+                        label = { Text("نهاية الهدوء") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Button(
+                    onClick = {
+                        onSaveScheduler(
+                            com.dataspace.syncds.monitor.data.remote.SyncScheduleConfigDto(
+                                enabled = schedEnabled,
+                                quietStart = schedStart,
+                                quietEnd = schedEnd,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("حفظ الجدولة") }
+            }
+        }
+
+        items(folders, key = { it.id }) { folder ->
                 SectionCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -251,6 +311,12 @@ fun FoldersScreen(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = {
+                        showVersionsTab = !showVersionsTab
+                        if (showVersionsTab) onLoadVersions(browsingFolderId)
+                    }) {
+                        Text(if (showVersionsTab) "الملفات" else "الإصدارات")
+                    }
                     TextButton(onClick = { uploadPicker.launch(arrayOf("*/*")) }, enabled = !browseBusy) {
                         Text("رفع ملف للحاسوب")
                     }
@@ -274,6 +340,41 @@ fun FoldersScreen(
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
                 }
+                if (showVersionsTab) {
+                    if (!browseBusy && versions.isEmpty()) {
+                        Text(
+                            "لا توجد نسخ سابقة (.stversions) لهذا المجلد.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                        ) {
+                            items(versions, key = { it.versionFile }) { ver ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ver.relativePath, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "${formatBytes(ver.size)} · ${ver.modTime}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    TextButton(onClick = { onRestoreVersion(browsingFolderId, ver.versionFile) }) {
+                                        Text("استعادة")
+                                    }
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 24.dp),
@@ -352,6 +453,7 @@ fun FoldersScreen(
                         }
                         HorizontalDivider()
                     }
+                }
                 }
             }
         }

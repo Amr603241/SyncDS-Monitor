@@ -25,60 +25,64 @@ class MobileBackupWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val sourceKey = inputData.getString(KEY_SOURCE_DIR) ?: "DCIM/Camera"
+        val sourceRaw = inputData.getString(KEY_SOURCE_DIR) ?: "DCIM/Camera"
+        val sourceDirs = sourceRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("DCIM/Camera") }
         val targetFolderId = inputData.getString(KEY_TARGET_FOLDER) ?: return Result.failure()
-        val treeUriStr = inputData.getString(KEY_TREE_URI).orEmpty()
+        val treeUris = inputData.getString(KEY_TREE_URI).orEmpty()
+            .split("|")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
 
         val prefs = applicationContext.getSharedPreferences("mobile_backup_uploaded", Context.MODE_PRIVATE)
         var uploadedCount = 0
 
-        if (treeUriStr.isNotBlank()) {
-            val treeUri = runCatching { android.net.Uri.parse(treeUriStr) }.getOrNull()
-            val dir = treeUri?.let { androidx.documentfile.provider.DocumentFile.fromTreeUri(applicationContext, it) }
-            if (dir != null && dir.isDirectory) {
-                val sorted = dir.listFiles()
-                    .filter { it.isFile && !(it.name ?: "").startsWith(".") }
-                    .sortedBy { it.lastModified() }
-                    .take(50)
-                for (doc in sorted) {
-                    val name = doc.name ?: continue
-                    val stamp = "${doc.length()}_${doc.lastModified()}"
-                    val key = "${targetFolderId}_saf_$name"
-                    if (prefs.getString(key, null) == stamp) continue
-                    val ok = repository.uploadFromUri(targetFolderId, "MobileBackup/$name", doc.uri).isSuccess
-                    if (ok) {
-                        prefs.edit().putString(key, stamp).apply()
-                        uploadedCount++
-                    }
+        for (treeUriStr in treeUris) {
+            val treeUri = runCatching { android.net.Uri.parse(treeUriStr) }.getOrNull() ?: continue
+            val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(applicationContext, treeUri) ?: continue
+            if (!dir.isDirectory) continue
+            val sorted = dir.listFiles()
+                .filter { it.isFile && !(it.name ?: "").startsWith(".") }
+                .sortedBy { it.lastModified() }
+                .take(50)
+            for (doc in sorted) {
+                val name = doc.name ?: continue
+                val stamp = "${doc.length()}_${doc.lastModified()}"
+                val key = "${targetFolderId}_saf_$name"
+                if (prefs.getString(key, null) == stamp) continue
+                val ok = repository.uploadFromUri(targetFolderId, "MobileBackup/$name", doc.uri).isSuccess
+                if (ok) {
+                    prefs.edit().putString(key, stamp).apply()
+                    uploadedCount++
                 }
-                prefs.edit().putLong("last_run_ms", System.currentTimeMillis()).putInt("last_run_count", uploadedCount).apply()
-                return Result.success()
             }
         }
-
-        val root = Environment.getExternalStorageDirectory()
-        val srcDir = File(root, sourceKey)
-        if (!srcDir.exists() || !srcDir.isDirectory) {
+        if (treeUris.isNotEmpty()) {
+            prefs.edit().putLong("last_run_ms", System.currentTimeMillis()).putInt("last_run_count", uploadedCount).apply()
             return Result.success()
         }
 
-        val files = srcDir.walkTopDown()
-            .filter { it.isFile && !it.name.startsWith(".") }
-            .sortedBy { it.lastModified() }
-            .take(50)
-            .toList()
+        val root = Environment.getExternalStorageDirectory()
+        for (sourceKey in sourceDirs) {
+            val srcDir = File(root, sourceKey)
+            if (!srcDir.exists() || !srcDir.isDirectory) continue
+            val files = srcDir.walkTopDown()
+                .filter { it.isFile && !it.name.startsWith(".") }
+                .sortedBy { it.lastModified() }
+                .take(50)
+                .toList()
 
-        for (file in files) {
-            val rel = file.relativeTo(srcDir).invariantSeparatorsPath
-            val stamp = "${file.length()}_${file.lastModified()}"
-            val key = "${targetFolderId}_$rel"
-            if (prefs.getString(key, null) == stamp) continue
-            val ok = runCatching {
-                repository.uploadLocalFile(targetFolderId, "MobileBackup/$rel", file)
-            }.isSuccess
-            if (ok) {
-                prefs.edit().putString(key, stamp).apply()
-                uploadedCount++
+            for (file in files) {
+                val rel = file.relativeTo(srcDir).invariantSeparatorsPath
+                val stamp = "${file.length()}_${file.lastModified()}"
+                val key = "${targetFolderId}_$sourceKey/$rel"
+                if (prefs.getString(key, null) == stamp) continue
+                val ok = runCatching {
+                    repository.uploadLocalFile(targetFolderId, "MobileBackup/$sourceKey/$rel", file)
+                }.isSuccess
+                if (ok) {
+                    prefs.edit().putString(key, stamp).apply()
+                    uploadedCount++
+                }
             }
         }
         prefs.edit().putLong("last_run_ms", System.currentTimeMillis()).putInt("last_run_count", uploadedCount).apply()

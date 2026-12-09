@@ -63,10 +63,53 @@ fun SettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onGetRecoveryKey: (() -> String)? = null,
     onRotateRecoveryKey: (() -> String)? = null,
+    onExportVault: ((android.net.Uri) -> Unit)? = null,
+    onImportVault: ((String, android.net.Uri) -> Unit)? = null,
 ) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     var revealedRecoveryKey by remember { mutableStateOf<String?>(null) }
+    var importKeyInput by remember { mutableStateOf("") }
+    var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        if (uri != null) onExportVault?.invoke(uri)
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) pendingImportUri = uri
+    }
+
+    if (pendingImportUri != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("استيراد الخزنة المشفرة (.syncds-vault)") },
+            text = {
+                OutlinedTextField(
+                    value = importKeyInput,
+                    onValueChange = { importKeyInput = it },
+                    label = { Text("مفتاح الاسترداد (Recovery Key)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val u = pendingImportUri
+                    pendingImportUri = null
+                    if (u != null && importKeyInput.isNotBlank()) {
+                        onImportVault?.invoke(importKeyInput.trim(), u)
+                    }
+                }) { Text("استيراد") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUri = null }) { Text("إلغاء") }
+            },
+        )
+    }
 
     if (pendingDeleteId != null) {
         AlertDialog(
@@ -293,6 +336,16 @@ fun SettingsScreen(
                         if (onRotateRecoveryKey != null && revealedRecoveryKey != null) {
                             OutlinedButton(onClick = { revealedRecoveryKey = onRotateRecoveryKey() }) {
                                 Text("تدوير المفتاح")
+                            }
+                        }
+                        if (onExportVault != null) {
+                            OutlinedButton(onClick = { exportLauncher.launch("backup.syncds-vault") }) {
+                                Text("تصدير (.syncds-vault)")
+                            }
+                        }
+                        if (onImportVault != null) {
+                            OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
+                                Text("استيراد خزنة")
                             }
                         }
                     }
