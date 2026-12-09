@@ -67,6 +67,7 @@ class MonitorViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+    private var refreshJob: kotlinx.coroutines.Job? = null
 
     private val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -124,12 +125,15 @@ class MonitorViewModel @Inject constructor(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
             runCatching { repository.fetchDashboard() }
                 .onSuccess { snap -> _uiState.update { it.copy(loading = false, snapshot = snap) } }
                 .onFailure { err ->
-                    _uiState.update { it.copy(loading = false, error = formatConnectionError(err)) }
+                    if (err !is kotlinx.coroutines.CancellationException) {
+                        _uiState.update { it.copy(loading = false, error = formatConnectionError(err)) }
+                    }
                 }
         }
     }

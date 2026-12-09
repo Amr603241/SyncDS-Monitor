@@ -393,9 +393,15 @@ class MonitorRepository @Inject constructor(
 
     suspend fun downloadRemoteFile(folderId: String, relativePath: String): File = withActiveServer { srv ->
         withContext(Dispatchers.IO) {
+            if (relativePath.contains("..") || relativePath.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+                throw IOException("مسار الملف غير صالح")
+            }
             val safeName = relativePath.substringAfterLast('/').ifBlank { "file.bin" }
             val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-            val outFile = File(dir, safeName)
+            val outFile = File(dir, safeName).canonicalFile
+            if (!outFile.path.startsWith(dir.canonicalPath)) {
+                throw IOException("مسار الملف غير مصرح به")
+            }
             val body = execute(srv) { it.downloadFile(folderId, relativePath) }
             body.byteStream().use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
