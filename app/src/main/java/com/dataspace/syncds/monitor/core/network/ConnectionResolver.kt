@@ -233,14 +233,17 @@ class ConnectionResolver private constructor(
     ): SyncDsApiService {
         val clean = InviteCodec.normalizeBaseUrl(baseUrl)
         val retrofitBase = if (clean.endsWith("/")) clean else "$clean/"
+        val isLan = InviteCodec.isLanUrl(clean)
 
-        val trustManager = TofuTrustManager { pinnedFingerprint }
+        // Separate LAN TOFU pinning from strict WAN system-CA verification.
+        val effectivePin = if (isLan || clean.startsWith("https://10.")) pinnedFingerprint else null
+        val trustManager = TofuTrustManager { effectivePin }
         val sslContext = SSLContext.getInstance("TLS").apply {
             init(null, arrayOf(trustManager), SecureRandom())
         }
         val hostnameVerifier = HostnameVerifier { hostname, session ->
             HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session) ||
-                !pinnedFingerprint.isNullOrBlank()
+                (!effectivePin.isNullOrBlank())
         }
         val client = OkHttpClient.Builder()
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)

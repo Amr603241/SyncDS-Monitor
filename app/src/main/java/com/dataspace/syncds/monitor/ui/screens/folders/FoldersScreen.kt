@@ -1,6 +1,8 @@
 package com.dataspace.syncds.monitor.ui.screens.folders
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +71,7 @@ fun FoldersScreen(
     onBrowse: (String, String) -> Unit,
     onCloseBrowser: () -> Unit,
     onDownloadFile: (String, String) -> Unit,
+    onUploadFile: (String, String, android.net.Uri) -> Unit,
     onHydrateFile: (String, String) -> Unit,
     onDehydrateFile: (String, String) -> Unit,
     onShareFile: (String, String, String, (String) -> Unit) -> Unit,
@@ -225,6 +228,11 @@ fun FoldersScreen(
     }
 
     if (browsingFolderId != null) {
+        val uploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                onUploadFile(browsingFolderId, browsingPrefix, uri)
+            }
+        }
         ModalBottomSheet(onDismissRequest = onCloseBrowser) {
             Column(
                 modifier = Modifier
@@ -240,7 +248,11 @@ fun FoldersScreen(
                     Text(
                         text = browsingPrefix.ifBlank { "جذر المجلد" },
                         style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = { uploadPicker.launch(arrayOf("*/*")) }, enabled = !browseBusy) {
+                        Text("رفع ملف للحاسوب")
+                    }
                     if (browsingPrefix.isNotBlank()) {
                         val parent = browsingPrefix.trimEnd('/').substringBeforeLast('/', "")
                         TextButton(onClick = {

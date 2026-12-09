@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Folder
@@ -45,6 +46,7 @@ import com.dataspace.syncds.monitor.ui.screens.connect.ConnectScreen
 import com.dataspace.syncds.monitor.ui.screens.dashboard.DashboardScreen
 import com.dataspace.syncds.monitor.ui.screens.devices.DevicesScreen
 import com.dataspace.syncds.monitor.ui.screens.folders.FoldersScreen
+import com.dataspace.syncds.monitor.ui.screens.remote.RemoteControlScreen
 import com.dataspace.syncds.monitor.ui.screens.settings.SettingsScreen
 import com.dataspace.syncds.monitor.ui.theme.SyncDsTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -116,6 +118,7 @@ class MainActivity : ComponentActivity() {
                                             0 -> "الرئيسية"
                                             1 -> "الأجهزة"
                                             2 -> "المجلدات"
+                                            3 -> "التحكم"
                                             else -> "الإعدادات"
                                         },
                                     )
@@ -164,6 +167,12 @@ class MainActivity : ComponentActivity() {
                                 NavigationBarItem(
                                     selected = selectedTab == 3,
                                     onClick = { selectedTab = 3 },
+                                    icon = { Icon(Icons.Default.Computer, contentDescription = null) },
+                                    label = { Text("التحكم") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 4,
+                                    onClick = { selectedTab = 4 },
                                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                                     label = { Text("الإعدادات") },
                                 )
@@ -209,11 +218,20 @@ class MainActivity : ComponentActivity() {
                                     onBrowse = vm::openFolderBrowser,
                                     onCloseBrowser = vm::closeFolderBrowser,
                                     onDownloadFile = { fId, path -> vm.downloadAndOpenFile(context, fId, path) },
+                                    onUploadFile = vm::uploadDocumentUri,
                                     onHydrateFile = vm::hydrateFile,
                                     onDehydrateFile = vm::dehydrateFile,
                                     onShareFile = vm::createShareLink,
                                     onScheduleBackup = { src, dst, wifiOnly -> vm.scheduleAutoBackup(context, src, dst, wifiOnly) },
                                     onCancelBackup = { vm.cancelAutoBackup(context) },
+                                )
+                                3 -> RemoteControlScreen(
+                                    telemetry = uiState.remoteTelemetry,
+                                    auditEntries = uiState.remoteAudit,
+                                    busy = uiState.actionBusy,
+                                    onRefresh = vm::loadRemoteControlData,
+                                    onPowerCommand = vm::sendPowerCommand,
+                                    onWakeOnLan = vm::sendWakeOnLan,
                                 )
                                 else -> SettingsScreen(
                                     servers = servers,

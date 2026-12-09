@@ -179,3 +179,40 @@ data class VirtualFileOpRequestDto(
     val path: String,
 )
 
+@Serializable
+data class DiskTelemetryDto(
+    val mount: String = "",
+    val totalGb: Double = 0.0,
+    val freeGb: Double = 0.0,
+    val usedPct: Int = 0,
+)
+
+@Serializable
+data class RemoteTelemetryDto(
+    val hostname: String = "",
+    val os: String = "",
+    val cpuCores: Int = 0,
+    val memoryTotalMb: Long = 0L,
+    val memoryUsedMb: Long = 0L,
+    val memoryPct: Int = 0,
+    val uptimeSec: Long = 0L,
+    val disks: List<DiskTelemetryDto> = emptyList(),
+    val macAddress: String = "",
+    val lanUrl: String = "",
+    val wanUrl: String = "",
+)
+
+@Serializable
+data class RemoteAuditEntryDto(
+    val id: Long = 0L,
+    val command: String = "",
+    val remoteAddr: String = "",
+    val status: String = "",
+    val timestamp: String = "",
+)
+
+@Serializable
+data class RemoteAuditResponseDto(
+    val entries: List<RemoteAuditEntryDto> = emptyList(),
+)
+

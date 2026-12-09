@@ -93,6 +93,15 @@ interface SyncDsApiService {
     @POST("rest/syncds/command")
     suspend fun postSyncDSCommand(@Body body: SyncDsCommandRequestDto)
 
+    @GET("rest/syncds/remote/telemetry")
+    suspend fun getRemoteTelemetry(): RemoteTelemetryDto
+
+    @POST("rest/syncds/remote/power")
+    suspend fun postRemotePower(@Body body: Map<String, String>)
+
+    @GET("rest/syncds/remote/audit")
+    suspend fun getRemoteAudit(): RemoteAuditResponseDto
+
     @POST("rest/syncds/files/hydrate")
     suspend fun postFileHydrate(@Body body: VirtualFileOpRequestDto)
 

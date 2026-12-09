@@ -234,12 +234,39 @@ class AppUpdater private constructor(
             }
             return false
         }
+        val viaSession = runCatching { installViaPackageSession(ctx, apkFile) }.getOrDefault(false)
+        if (viaSession) return true
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         ctx.startActivity(intent)
+        return true
+    }
+
+    private fun installViaPackageSession(ctx: Context, apkFile: File): Boolean {
+        val installer = ctx.packageManager.packageInstaller
+        val params = android.content.pm.PackageInstaller.SessionParams(
+            android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+        )
+        val sessionId = installer.createSession(params)
+        installer.openSession(sessionId).use { session ->
+            apkFile.inputStream().use { input ->
+                session.openWrite("base.apk", 0, apkFile.length()).use { output ->
+                    input.copyTo(output)
+                    session.fsync(output)
+                }
+            }
+            val callbackIntent = Intent(ctx, ctx.javaClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val pi = android.app.PendingIntent.getActivity(
+                ctx,
+                sessionId,
+                callbackIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE,
+            )
+            session.commit(pi.intentSender)
+        }
         return true
     }
 

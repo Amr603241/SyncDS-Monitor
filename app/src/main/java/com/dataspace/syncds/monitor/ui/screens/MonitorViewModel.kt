@@ -20,6 +20,8 @@ import com.dataspace.syncds.monitor.core.update.UpdateDownloadWorker
 import com.dataspace.syncds.monitor.core.worker.MobileBackupWorker
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
+import com.dataspace.syncds.monitor.data.remote.RemoteAuditEntryDto
+import com.dataspace.syncds.monitor.data.remote.RemoteTelemetryDto
 import com.dataspace.syncds.monitor.data.repository.DashboardSnapshot
 import com.dataspace.syncds.monitor.data.repository.MonitorRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -48,6 +50,8 @@ data class MainUiState(
     val browsingPrefix: String = "",
     val browseEntries: List<BrowseEntryDto> = emptyList(),
     val browseBusy: Boolean = false,
+    val remoteTelemetry: RemoteTelemetryDto? = null,
+    val remoteAudit: List<RemoteAuditEntryDto> = emptyList(),
 )
 
 @HiltViewModel
@@ -390,6 +394,49 @@ class MonitorViewModel @Inject constructor(
             runCatching { repository.dehydrateFile(folderId, relativePath) }
                 .onSuccess { _uiState.update { it.copy(statusMessage = "تم تحرير مساحة الملف على الويندوز") } }
                 .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun loadRemoteControlData() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(actionBusy = true) }
+            val tel = runCatching { repository.fetchRemoteTelemetry() }.getOrNull()
+            val audit = runCatching { repository.fetchRemoteAudit() }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    actionBusy = false,
+                    remoteTelemetry = tel ?: it.remoteTelemetry,
+                    remoteAudit = audit,
+                )
+            }
+        }
+    }
+
+    fun sendPowerCommand(command: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(actionBusy = true) }
+            runCatching { repository.sendPowerCommand(command) }
+                .onSuccess {
+                    _uiState.update { it.copy(actionBusy = false, statusMessage = "تم إرسال أمر: $command") }
+                    loadRemoteControlData()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(actionBusy = false, error = e.localizedMessage ?: "فشل تنفيذ أمر الطاقة") }
+                }
+        }
+    }
+
+    fun uploadDocumentUri(folderId: String, prefix: String, uri: android.net.Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true) }
+            runCatching { repository.uploadFromUri(folderId, prefix, uri) }
+                .onSuccess { name ->
+                    _uiState.update { it.copy(browseBusy = false, statusMessage = "تم رفع الملف: $name") }
+                    openFolderBrowser(folderId, prefix)
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(browseBusy = false, error = e.localizedMessage ?: "فشل رفع الملف") }
+                }
         }
     }
 

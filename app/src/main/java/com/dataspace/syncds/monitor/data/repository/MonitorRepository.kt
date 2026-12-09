@@ -12,6 +12,8 @@ import com.dataspace.syncds.monitor.data.remote.AddFolderRequestDto
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
 import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
+import com.dataspace.syncds.monitor.data.remote.RemoteAuditEntryDto
+import com.dataspace.syncds.monitor.data.remote.RemoteTelemetryDto
 import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
 import com.dataspace.syncds.monitor.data.remote.ShieldStatusDto
 import com.dataspace.syncds.monitor.data.remote.SyncDsCommandRequestDto
@@ -509,6 +511,42 @@ class MonitorRepository @Inject constructor(
     suspend fun uploadLocalFile(folderId: String, relativePath: String, file: File) = withActiveServer { srv ->
         val body = file.asRequestBody("application/octet-stream".toMediaTypeOrNull())
         execute(srv) { it.postUploadFile(folderId, relativePath, body) }
+    }
+
+    suspend fun uploadFromUri(folderId: String, prefix: String, uri: android.net.Uri): String = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        var fileName = "upload_${System.currentTimeMillis()}"
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) fileName = c.getString(idx).orEmpty().ifBlank { fileName }
+            }
+        }
+        val safeName = fileName.replace("/", "_").replace("..", "_")
+        val tmpDir = File(context.cacheDir, "uploads").apply { mkdirs() }
+        val tmpFile = File(tmpDir, safeName)
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                tmpFile.outputStream().use { out -> input.copyTo(out) }
+            } ?: throw IOException("تعذر قراءة الملف المختار")
+            val relPath = if (prefix.isBlank()) safeName else "${prefix.trimEnd('/')}/$safeName"
+            uploadLocalFile(folderId, relPath, tmpFile)
+            safeName
+        } finally {
+            tmpFile.delete()
+        }
+    }
+
+    suspend fun fetchRemoteTelemetry(): RemoteTelemetryDto = withActiveServer { srv ->
+        execute(srv) { it.getRemoteTelemetry() }
+    }
+
+    suspend fun sendPowerCommand(command: String) = withActiveServer { srv ->
+        execute(srv) { it.postRemotePower(mapOf("command" to command)) }
+    }
+
+    suspend fun fetchRemoteAudit(): List<RemoteAuditEntryDto> = withActiveServer { srv ->
+        execute(srv) { it.getRemoteAudit().entries }
     }
 
     private suspend fun <T> withActiveServer(block: suspend (ServerProfileEntity) -> T): T {
