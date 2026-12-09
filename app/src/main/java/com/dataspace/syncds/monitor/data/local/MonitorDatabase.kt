@@ -55,7 +55,7 @@ interface ServerProfileDao {
     suspend fun deleteById(id: String)
 }
 
-@Database(entities = [ServerProfileEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ServerProfileEntity::class], version = 2, exportSchema = false)
 abstract class MonitorDatabase : RoomDatabase() {
     abstract fun serverDao(): ServerProfileDao
 }

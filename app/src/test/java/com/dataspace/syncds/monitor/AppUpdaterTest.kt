@@ -92,4 +92,44 @@ class AppUpdaterTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `resumes partial download using HTTP Range 206`() = runTest {
+        val dir = kotlin.io.path.createTempDirectory("resumetest").toFile()
+        val server = MockWebServer()
+        try {
+            val partFile = java.io.File(dir, "Sync-DS-Monitor-v2.5.0.apk.part")
+            val firstHalf = ByteArray(40) { 0x11 }.apply {
+                this[0] = 0x50
+                this[1] = 0x4B
+                this[2] = 0x03
+                this[3] = 0x04
+            }
+            partFile.writeBytes(firstHalf)
+
+            val secondHalf = ByteArray(40) { 0x22 }
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setBody(okio.Buffer().write(secondHalf)),
+            )
+            server.start()
+
+            val updater = AppUpdater.forTest(Json { ignoreUnknownKeys = true })
+            val finalApk = updater.downloadResumableApk(
+                apkUrl = server.url("/Sync-DS-Monitor-v2.5.0.apk").toString(),
+                versionTag = "v2.5.0",
+                updatesDir = dir,
+                minBytes = 64L,
+            )
+
+            val req = server.takeRequest()
+            assertEquals("bytes=40-", req.getHeader("Range"))
+            assertEquals(80L, finalApk.length())
+            assertTrue(AppUpdater.isValidApkFile(finalApk, minBytes = 64L))
+        } finally {
+            server.shutdown()
+            dir.deleteRecursively()
+        }
+    }
 }

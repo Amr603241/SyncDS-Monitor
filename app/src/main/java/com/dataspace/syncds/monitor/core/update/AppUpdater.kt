@@ -9,6 +9,9 @@ import androidx.core.content.FileProvider
 import com.dataspace.syncds.monitor.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -16,6 +19,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -56,10 +60,14 @@ class AppUpdater private constructor(
         @ApplicationContext context: Context,
         json: Json,
     ) : this(context as Context?, json, false)
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    private val _progressFlow = MutableStateFlow<Float?>(null)
+    val progressFlow: StateFlow<Float?> = _progressFlow.asStateFlow()
 
     suspend fun checkLatestUpdate(
         releasesApiUrl: String = RELEASES_LATEST_URL,
@@ -89,47 +97,115 @@ class AppUpdater private constructor(
         }
     }
 
-    suspend fun downloadAndPrepareApk(
+    suspend fun downloadResumableApk(
         apkUrl: String,
-        onProgress: (Float) -> Unit = {},
+        versionTag: String,
+        updatesDir: File? = null,
+        minBytes: Long = 64_000L,
+        onProgress: (Float, Long, Long) -> Unit = { _, _, _ -> },
     ): File = withContext(Dispatchers.IO) {
-        val ctx = requireNotNull(context) { "Android Context required for APK download" }
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        val tmpFile = File(dir, "Sync-DS-Monitor-update.apk.tmp")
-        val finalFile = File(dir, "Sync-DS-Monitor-update.apk")
+        val dir = updatesDir ?: File(
+            requireNotNull(context) { "Android Context required for updates dir" }.cacheDir,
+            "updates",
+        )
+        dir.mkdirs()
+        val safeVer = versionTag.removePrefix("v").replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val partFile = File(dir, "Sync-DS-Monitor-v$safeVer.apk.part")
+        val etagFile = File(dir, "Sync-DS-Monitor-v$safeVer.etag")
+        val finalFile = File(dir, "Sync-DS-Monitor-v$safeVer.apk")
 
-        val req = Request.Builder().url(apkUrl).build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("APK download failed (${resp.code})")
-            val body = resp.body ?: throw IOException("Empty APK response")
-            val total = body.contentLength()
-            body.byteStream().use { input ->
-                tmpFile.outputStream().use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    var downloaded = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        downloaded += n
-                        if (total > 0) {
-                            onProgress((downloaded.toFloat() / total).coerceIn(0f, 1f))
-                        }
-                    }
-                    output.flush()
-                }
+        val existing = if (partFile.exists()) partFile.length() else 0L
+        val savedEtag = if (etagFile.exists()) etagFile.readText().trim() else ""
+
+        val reqBuilder = Request.Builder().url(apkUrl)
+        if (existing > 0L) {
+            reqBuilder.header("Range", "bytes=$existing-")
+            if (savedEtag.isNotBlank()) {
+                reqBuilder.header("If-Range", savedEtag)
             }
         }
-        if (finalFile.exists()) finalFile.delete()
-        if (!tmpFile.renameTo(finalFile)) {
-            throw IOException("Failed to finalize downloaded APK")
+
+        _progressFlow.value = 0f
+        try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                when (resp.code) {
+                    206 -> {
+                        val body = resp.body ?: throw IOException("Empty partial APK body")
+                        val remainingLen = body.contentLength()
+                        val total = if (remainingLen > 0) existing + remainingLen else -1L
+                        streamToFile(body.byteStream(), partFile, append = true, startOffset = existing, total = total) { downloaded, tot ->
+                            val pct = if (tot > 0) (downloaded.toFloat() / tot).coerceIn(0f, 1f) else 0f
+                            _progressFlow.value = pct
+                            onProgress(pct, downloaded, tot)
+                        }
+                    }
+                    200 -> {
+                        val validator = resp.header("ETag") ?: resp.header("Last-Modified") ?: ""
+                        if (validator.isNotBlank()) etagFile.writeText(validator)
+                        val body = resp.body ?: throw IOException("Empty APK response")
+                        val total = body.contentLength()
+                        streamToFile(body.byteStream(), partFile, append = false, startOffset = 0L, total = total) { downloaded, tot ->
+                            val pct = if (tot > 0) (downloaded.toFloat() / tot).coerceIn(0f, 1f) else 0f
+                            _progressFlow.value = pct
+                            onProgress(pct, downloaded, tot)
+                        }
+                    }
+                    416 -> {
+                        // Server indicates our .part file already reaches EOF.
+                    }
+                    else -> throw IOException("APK download failed (${resp.code})")
+                }
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                throw IOException("Failed to finalize downloaded APK")
+            }
+            etagFile.delete()
+
+            if (!isValidApkFile(finalFile, minBytes = minBytes) || !isPackageParseable(finalFile)) {
+                finalFile.delete()
+                throw IOException("حزمة التحديث غير صالحة أو غير مكتملة")
+            }
+            _progressFlow.value = 1f
+            finalFile
+        } finally {
+            if (_progressFlow.value != 1f) {
+                _progressFlow.value = null
+            }
         }
-        if (!isValidApkFile(finalFile, minBytes = 64_000L)) {
-            finalFile.delete()
-            throw IOException("حزمة التحديث غير صالحة أو غير مكتملة")
+    }
+
+    private fun streamToFile(
+        input: java.io.InputStream,
+        target: File,
+        append: Boolean,
+        startOffset: Long,
+        total: Long,
+        onChunk: (Long, Long) -> Unit,
+    ) {
+        input.use { inStream ->
+            FileOutputStream(target, append).use { out ->
+                val buf = ByteArray(16 * 1024)
+                var downloaded = startOffset
+                while (true) {
+                    val n = inStream.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    downloaded += n
+                    onChunk(downloaded, total)
+                }
+                out.flush()
+            }
         }
-        onProgress(1f)
-        finalFile
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isPackageParseable(file: File): Boolean {
+        val ctx = context ?: return true
+        return runCatching {
+            ctx.packageManager.getPackageArchiveInfo(file.absolutePath, 0) != null
+        }.getOrDefault(false)
     }
 
     fun openReleaseInBrowser(releasePageUrl: String) {

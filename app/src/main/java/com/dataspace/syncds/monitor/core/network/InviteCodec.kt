@@ -23,6 +23,15 @@ object InviteCodec {
     fun isUnroutableHost(raw: String): Boolean {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return true
+        if (trimmed.any { it == '\r' || it == '\n' || it == '\u0000' } || trimmed.contains("..")) {
+            return true
+        }
+        if (trimmed.contains("://")) {
+            val scheme = trimmed.substringBefore("://").lowercase()
+            if (scheme != "http" && scheme != "https") return true
+        } else if (trimmed.contains(":") && trimmed.substringBefore(":").lowercase() in setOf("javascript", "file", "data", "content", "intent")) {
+            return true
+        }
         val host = runCatching {
             val withScheme = if (trimmed.contains("://")) trimmed else "http://$trimmed"
             URI(withScheme).host?.lowercase()?.trim('[', ']')
@@ -76,6 +85,7 @@ object InviteCodec {
     }
 
     fun parse(raw: String, json: Json = defaultJson): ParsedInvite? {
+        if (raw.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
         val trimmed = extractInviteToken(raw)
         if (trimmed.isEmpty()) return null
 

@@ -15,6 +15,7 @@ import com.dataspace.syncds.monitor.core.security.ThemeMode
 import com.dataspace.syncds.monitor.core.security.VaultStorage
 import com.dataspace.syncds.monitor.core.update.AppUpdateInfo
 import com.dataspace.syncds.monitor.core.update.AppUpdater
+import com.dataspace.syncds.monitor.core.update.UpdateDownloadWorker
 import com.dataspace.syncds.monitor.core.worker.MobileBackupWorker
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
@@ -47,7 +48,7 @@ data class MainUiState(
 
 @HiltViewModel
 class MonitorViewModel @Inject constructor(
-    @ApplicationContext appContext: Context,
+    @ApplicationContext private val appContext: Context,
     private val repository: MonitorRepository,
     private val updater: AppUpdater,
     private val vault: VaultStorage,
@@ -81,6 +82,11 @@ class MonitorViewModel @Inject constructor(
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
             connectivityManager?.registerNetworkCallback(req, networkCallback)
+        }
+        viewModelScope.launch {
+            updater.progressFlow.collectLatest { p ->
+                _uiState.update { it.copy(updateProgress = p) }
+            }
         }
         viewModelScope.launch {
             runCatching { updater.checkLatestUpdate() }.onSuccess { info ->
@@ -339,23 +345,7 @@ class MonitorViewModel @Inject constructor(
 
     fun downloadAndInstallUpdate() {
         val info = _uiState.value.updateInfo ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(updateProgress = 0f, error = null) }
-            runCatching {
-                val apk = updater.downloadAndPrepareApk(info.apkUrl) { p ->
-                    _uiState.update { it.copy(updateProgress = p) }
-                }
-                updater.launchInstall(apk)
-            }.onSuccess { started ->
-                _uiState.update {
-                    it.copy(
-                        updateProgress = null,
-                        statusMessage = if (started) null else "فعّل إذن تثبيت التطبيقات ثم أعد الضغط",
-                    )
-                }
-            }.onFailure { e ->
-                _uiState.update { it.copy(updateProgress = null, error = e.localizedMessage ?: "فشل التحديث") }
-            }
-        }
+        UpdateDownloadWorker.enqueue(appContext, info.apkUrl, info.latestVersion)
+        _uiState.update { it.copy(statusMessage = "جاري تنزيل التحديث في الخلفية مع إمكانية الاستكمال") }
     }
 }

@@ -51,4 +51,14 @@ class InviteCodecTest {
         assertEquals("https://node.trycloudflare.com", parsed.wanUrl)
         assertEquals("abc", parsed.apiKey)
     }
+
+    @Test
+    fun `rejects malicious schemes CRLF and traversal payloads`() {
+        assertTrue(InviteCodec.isUnroutableHost("javascript:alert(1)"))
+        assertTrue(InviteCodec.isUnroutableHost("file:///etc/passwd"))
+        assertTrue(InviteCodec.isUnroutableHost("https://sync.example.com/../admin"))
+        assertTrue(InviteCodec.isUnroutableHost("https://sync.example.com\r\nX-Evil: 1"))
+        assertEquals("", InviteCodec.sanitizeUrl("javascript:alert(1)"))
+        assertEquals("", InviteCodec.sanitizeUrl("file:///data/local/tmp"))
+    }
 }
