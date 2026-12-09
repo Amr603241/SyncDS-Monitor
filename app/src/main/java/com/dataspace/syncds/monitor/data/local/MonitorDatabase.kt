@@ -17,6 +17,8 @@ data class ServerProfileEntity(
     val name: String,
     val lanUrl: String,
     val wanUrl: String = "",
+    val macAddress: String = "",
+    val lanNetworkKey: String = "",
     val isActive: Boolean = false,
 )
 

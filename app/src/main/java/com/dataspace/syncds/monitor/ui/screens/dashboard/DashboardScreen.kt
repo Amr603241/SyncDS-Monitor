@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
@@ -45,6 +47,8 @@ fun DashboardScreen(
     onRefresh: () -> Unit,
     onRunDoctor: () -> Unit,
     onSwitchPath: (PathKind) -> Unit,
+    onToggleTunnel: (Boolean) -> Unit,
+    onWakeOnLan: () -> Unit,
     onRestoreQuarantined: (String) -> Unit,
     onInstallUpdate: () -> Unit,
     onOpenUpdateBrowser: () -> Unit,
@@ -193,6 +197,36 @@ fun DashboardScreen(
                             Text(" تحديث")
                         }
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val tunnelOn = snap?.tunnel?.active == true
+                    OutlinedButton(
+                        onClick = { onToggleTunnel(!tunnelOn) },
+                        enabled = !state.loading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.Cloud, contentDescription = null)
+                        Text(if (tunnelOn) " إيقاف النفق" else " تشغيل النفق")
+                    }
+                    if (snap?.macAddress?.isNotBlank() == true) {
+                        OutlinedButton(
+                            onClick = onWakeOnLan,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.PowerSettingsNew, contentDescription = null)
+                            Text(" إيقاظ الحاسوب")
+                        }
+                    }
+                }
+                if (snap?.tunnel?.wanUrl?.isNotBlank() == true) {
+                    Text(
+                        text = "النفق: ${snap.tunnel.wanUrl}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

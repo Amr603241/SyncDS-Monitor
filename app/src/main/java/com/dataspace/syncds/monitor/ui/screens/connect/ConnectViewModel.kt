@@ -30,6 +30,7 @@ data class ConnectUiState(
     val wanUrl: String = "",
     val apiKey: String = "",
     val serverName: String = "",
+    val macAddress: String = "",
     val discovered: List<DiscoveredServer> = emptyList(),
     val scanning: Boolean = false,
     val scanDone: Boolean = false,
@@ -91,6 +92,7 @@ class ConnectViewModel @Inject constructor(
                 wanUrl = parsed.wanUrl,
                 apiKey = parsed.apiKey,
                 serverName = parsed.name,
+                macAddress = parsed.macAddress,
                 error = null,
             )
         }
@@ -160,6 +162,7 @@ class ConnectViewModel @Inject constructor(
                     lanUrl = state.lanUrl,
                     wanUrl = state.wanUrl,
                     apiKey = state.apiKey,
+                    macAddress = state.macAddress,
                     pinnedFingerprint = pinnedFingerprint,
                 )
                 _uiState.update { it.copy(busy = false, connected = true) }

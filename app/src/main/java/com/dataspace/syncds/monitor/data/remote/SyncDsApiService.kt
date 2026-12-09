@@ -1,5 +1,22 @@
 package com.dataspace.syncds.monitor.data.remote
 
+import com.dataspace.syncds.monitor.data.remote.AddFolderRequestDto
+import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
+import com.dataspace.syncds.monitor.data.remote.ConfigDto
+import com.dataspace.syncds.monitor.data.remote.ConnectionsResponseDto
+import com.dataspace.syncds.monitor.data.remote.DoctorReportDto
+import com.dataspace.syncds.monitor.data.remote.FolderStatusDto
+import com.dataspace.syncds.monitor.data.remote.HealthDiagnosticsDto
+import com.dataspace.syncds.monitor.data.remote.MonitorPairRequestDto
+import com.dataspace.syncds.monitor.data.remote.MonitorPairResponseDto
+import com.dataspace.syncds.monitor.data.remote.PairJoinRequestDto
+import com.dataspace.syncds.monitor.data.remote.ShareLinkRequestDto
+import com.dataspace.syncds.monitor.data.remote.ShareLinkResponseDto
+import com.dataspace.syncds.monitor.data.remote.ShieldStatusDto
+import com.dataspace.syncds.monitor.data.remote.SystemStatusDto
+import com.dataspace.syncds.monitor.data.remote.TunnelStatusDto
+import com.dataspace.syncds.monitor.data.remote.VirtualFileOpRequestDto
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -66,6 +83,25 @@ interface SyncDsApiService {
 
     @GET("rest/syncds/tunnel/status")
     suspend fun getTunnelStatus(): TunnelStatusDto
+
+    @POST("rest/syncds/tunnel/start")
+    suspend fun postTunnelStart(@Body body: Map<String, String> = emptyMap()): TunnelStatusDto
+
+    @POST("rest/syncds/tunnel/stop")
+    suspend fun postTunnelStop(): TunnelStatusDto
+
+    @POST("rest/syncds/files/hydrate")
+    suspend fun postFileHydrate(@Body body: VirtualFileOpRequestDto)
+
+    @POST("rest/syncds/files/dehydrate")
+    suspend fun postFileDehydrate(@Body body: VirtualFileOpRequestDto)
+
+    @POST("rest/syncds/fs/upload")
+    suspend fun postUploadFile(
+        @Query("folder") folderId: String,
+        @Query("path") relativePath: String,
+        @Body body: RequestBody,
+    )
 
     @GET("rest/syncds/monitor/qr")
     suspend fun getMonitorQr(): MonitorPairResponseDto

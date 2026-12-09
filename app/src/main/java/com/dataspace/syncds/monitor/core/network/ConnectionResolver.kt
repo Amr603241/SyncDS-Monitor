@@ -1,13 +1,19 @@
 package com.dataspace.syncds.monitor.core.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.dataspace.syncds.monitor.core.security.VaultStorage
 import com.dataspace.syncds.monitor.data.remote.SyncDsApiService
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -15,6 +21,9 @@ import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -94,15 +103,75 @@ class TofuTrustManager(
 }
 
 @Singleton
-class ConnectionResolver @Inject constructor(
+class ConnectionResolver private constructor(
+    private val context: Context?,
     private val vault: VaultStorage,
     private val json: Json,
+    @Suppress("unused") private val testOnly: Boolean,
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        vault: VaultStorage,
+        json: Json,
+    ) : this(context as Context?, vault, json, false)
+
     private val preferredUrlByServer = ConcurrentHashMap<String, String>()
     private val _activePath = MutableStateFlow<PathKind?>(null)
     val activePath: StateFlow<PathKind?> = _activePath.asStateFlow()
     private val _lastLatencyMs = MutableStateFlow<Long?>(null)
     val lastLatencyMs: StateFlow<Long?> = _lastLatencyMs.asStateFlow()
+
+    fun currentLanNetworkKey(): String {
+        val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return ""
+        val net = cm.activeNetwork ?: return ""
+        val caps = cm.getNetworkCapabilities(net) ?: return ""
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        ) {
+            return ""
+        }
+        val lp = cm.getLinkProperties(net) ?: return "wifi"
+        val routes = lp.routes.mapNotNull { it.gateway?.hostAddress }.sorted().joinToString(",")
+        return routes.ifBlank { lp.interfaceName ?: "wifi" }
+    }
+
+    fun isCellularOnly(): Boolean {
+        val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    suspend fun sendWakeOnLan(macAddress: String): Boolean = withContext(Dispatchers.IO) {
+        val packetBytes = buildWolPacket(macAddress) ?: return@withContext false
+        runCatching {
+            DatagramSocket().use { socket ->
+                socket.broadcast = true
+                val bcast = InetAddress.getByName("255.255.255.255")
+                socket.send(DatagramPacket(packetBytes, packetBytes.size, bcast, 9))
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    companion object {
+        fun forTest(vault: VaultStorage, json: Json): ConnectionResolver = ConnectionResolver(null, vault, json, true)
+
+        fun buildWolPacket(macAddress: String): ByteArray? {
+            val cleanHex = macAddress.replace(":", "").replace("-", "").trim()
+            if (cleanHex.length != 12) return null
+            val macBytes = runCatching {
+                ByteArray(6) { idx -> cleanHex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte() }
+            }.getOrNull() ?: return null
+            val packet = ByteArray(6 + 16 * 6)
+            for (i in 0 until 6) packet[i] = 0xFF.toByte()
+            for (i in 1..16) System.arraycopy(macBytes, 0, packet, i * 6, 6)
+            return packet
+        }
+    }
 
     fun preferPath(serverId: String, kind: PathKind, lanUrl: String, wanUrl: String): Boolean {
         val target = when (kind) {
@@ -170,9 +239,11 @@ class ConnectionResolver @Inject constructor(
     ): EndpointResult<T> {
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
         val cleanWan = InviteCodec.sanitizeUrl(wanUrl).takeIf { it != cleanLan }.orEmpty()
+        val cellularOnly = isCellularOnly()
         val candidates = buildList {
-            if (cleanLan.isNotBlank()) add(cleanLan to 3500L)
+            if (!cellularOnly && cleanLan.isNotBlank()) add(cleanLan to 3500L)
             if (cleanWan.isNotBlank()) add(cleanWan to 5000L)
+            if (isEmpty() && cleanLan.isNotBlank()) add(cleanLan to 3500L)
         }
         if (candidates.isEmpty()) {
             throw IOException("لا يوجد عنوان شبكة محلي أو خارجي صالح للاتصال.")
@@ -229,22 +300,28 @@ class ConnectionResolver @Inject constructor(
         serverId: String,
         lanUrl: String,
         wanUrl: String,
+        savedLanKey: String = "",
         block: suspend (SyncDsApiService) -> T,
     ): T {
         val apiKey = vault.getApiKey(serverId).orEmpty()
         val certFp = vault.getCertFingerprint(serverId)
-        val preferred = preferredUrlByServer[serverId]?.let { InviteCodec.sanitizeUrl(it) }.orEmpty()
         val cleanLan = InviteCodec.sanitizeUrl(lanUrl)
         val cleanWan = InviteCodec.sanitizeUrl(wanUrl)
 
-        if (preferred.isNotBlank()) {
+        val smartPreferred = when {
+            isCellularOnly() && cleanWan.isNotBlank() -> cleanWan
+            savedLanKey.isNotBlank() && savedLanKey == currentLanNetworkKey() && cleanLan.isNotBlank() -> cleanLan
+            else -> preferredUrlByServer[serverId]?.let { InviteCodec.sanitizeUrl(it) }.orEmpty()
+        }
+
+        if (smartPreferred.isNotBlank()) {
             try {
-                val timeout = if (InviteCodec.isLanUrl(preferred)) 3500L else 5000L
-                val svc = buildService(preferred, apiKey, certFp, timeout)
+                val timeout = if (InviteCodec.isLanUrl(smartPreferred)) 3500L else 5000L
+                val svc = buildService(smartPreferred, apiKey, certFp, timeout)
                 val t0 = System.currentTimeMillis()
                 val res = block(svc)
                 _lastLatencyMs.value = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
-                _activePath.value = if (InviteCodec.isLanUrl(preferred)) PathKind.LAN else PathKind.WAN
+                _activePath.value = if (InviteCodec.isLanUrl(smartPreferred)) PathKind.LAN else PathKind.WAN
                 return res
             } catch (_: IOException) {
                 // Fall through to parallel race across both LAN and WAN.

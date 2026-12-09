@@ -48,10 +48,18 @@ class MainActivity : ComponentActivity() {
 
     private var deepLinkUri by mutableStateOf<String?>(null)
 
+    private fun extractInviteFromIntent(intent: Intent?): String? {
+        if (intent == null) return null
+        return intent.dataString?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf {
+                it.contains("STINV1:", ignoreCase = true) || it.contains("syncds://pair", ignoreCase = true)
+            }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        deepLinkUri = intent?.dataString
+        deepLinkUri = extractInviteFromIntent(intent)
 
         setContent {
             val vm: MonitorViewModel = hiltViewModel()
@@ -150,6 +158,8 @@ class MainActivity : ComponentActivity() {
                                     onRefresh = vm::refresh,
                                     onRunDoctor = vm::runDoctor,
                                     onSwitchPath = vm::switchPath,
+                                    onToggleTunnel = vm::toggleTunnel,
+                                    onWakeOnLan = vm::sendWakeOnLan,
                                     onRestoreQuarantined = vm::restoreQuarantinedFolder,
                                     onInstallUpdate = vm::downloadAndInstallUpdate,
                                     onOpenUpdateBrowser = vm::openUpdateInBrowser,
@@ -173,7 +183,11 @@ class MainActivity : ComponentActivity() {
                                     onBrowse = vm::openFolderBrowser,
                                     onCloseBrowser = vm::closeFolderBrowser,
                                     onDownloadFile = { fId, path -> vm.downloadAndOpenFile(context, fId, path) },
+                                    onHydrateFile = vm::hydrateFile,
+                                    onDehydrateFile = vm::dehydrateFile,
                                     onShareFile = vm::createShareLink,
+                                    onScheduleBackup = { src, dst, wifiOnly -> vm.scheduleAutoBackup(context, src, dst, wifiOnly) },
+                                    onCancelBackup = { vm.cancelAutoBackup(context) },
                                 )
                                 else -> SettingsScreen(
                                     servers = servers,
@@ -181,6 +195,7 @@ class MainActivity : ComponentActivity() {
                                     updateInfo = uiState.updateInfo,
                                     updateProgress = uiState.updateProgress,
                                     onSelectServer = vm::setActiveServer,
+                                    onRefreshServer = vm::refreshServerEndpoints,
                                     onSaveWanUrl = vm::updateWanUrl,
                                     onDeleteServer = vm::deleteServer,
                                     onAddServer = { addingServer = true },
@@ -200,6 +215,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinkUri = intent.dataString
+        deepLinkUri = extractInviteFromIntent(intent)
     }
 }

@@ -43,6 +43,7 @@ fun SettingsScreen(
     updateInfo: AppUpdateInfo?,
     updateProgress: Float?,
     onSelectServer: (String) -> Unit,
+    onRefreshServer: (String) -> Unit,
     onSaveWanUrl: (String, String) -> Unit,
     onDeleteServer: (String) -> Unit,
     onAddServer: () -> Unit,
@@ -105,16 +106,22 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
+                        onClick = { onRefreshServer(srv.id) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("تحديث البيانات", maxLines = 1)
+                    }
+                    OutlinedButton(
                         onClick = { onSaveWanUrl(srv.id, editingWan) },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("حفظ الرابط")
+                        Text("حفظ الرابط", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onDeleteServer(srv.id) },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("حذف")
+                        Text("حذف", maxLines = 1)
                     }
                 }
             }

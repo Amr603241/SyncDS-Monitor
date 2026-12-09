@@ -15,6 +15,7 @@ import com.dataspace.syncds.monitor.core.security.ThemeMode
 import com.dataspace.syncds.monitor.core.security.VaultStorage
 import com.dataspace.syncds.monitor.core.update.AppUpdateInfo
 import com.dataspace.syncds.monitor.core.update.AppUpdater
+import com.dataspace.syncds.monitor.core.worker.MobileBackupWorker
 import com.dataspace.syncds.monitor.data.local.ServerProfileEntity
 import com.dataspace.syncds.monitor.data.remote.BrowseEntryDto
 import com.dataspace.syncds.monitor.data.repository.DashboardSnapshot
@@ -245,6 +246,66 @@ class MonitorViewModel @Inject constructor(
 
     fun openUpdateInBrowser() {
         updater.openReleaseInBrowser(_uiState.value.updateInfo?.releasePageUrl.orEmpty())
+    }
+
+    fun toggleTunnel(enable: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.toggleTunnel(enable) }
+                .onSuccess { st ->
+                    _uiState.update {
+                        it.copy(statusMessage = if (st.active) "تم تشغيل النفق: ${st.wanUrl}" else if (enable) st.lastError.ifBlank { "جاري تشغيل النفق..." } else "تم إيقاف النفق")
+                    }
+                    refresh()
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun sendWakeOnLan() {
+        viewModelScope.launch {
+            val ok = repository.sendWakeOnLan()
+            _uiState.update {
+                if (ok) it.copy(statusMessage = "تم إرسال إشارة إيقاظ الحاسوب (WOL)")
+                else it.copy(error = "تعذر إرسال إشارة WOL (تأكد من حفظ عنوان MAC)")
+            }
+        }
+    }
+
+    fun refreshServerEndpoints(serverId: String) {
+        viewModelScope.launch {
+            runCatching { repository.refreshServerEndpoints(serverId) }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "تم تحديث بيانات الاتصال بنجاح") }
+                    refresh()
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun hydrateFile(folderId: String, relativePath: String) {
+        viewModelScope.launch {
+            runCatching { repository.hydrateFile(folderId, relativePath) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تم بدء ترطيب الملف على الويندوز") } }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun dehydrateFile(folderId: String, relativePath: String) {
+        viewModelScope.launch {
+            runCatching { repository.dehydrateFile(folderId, relativePath) }
+                .onSuccess { _uiState.update { it.copy(statusMessage = "تم تحرير مساحة الملف على الويندوز") } }
+                .onFailure { e -> _uiState.update { it.copy(error = e.localizedMessage) } }
+        }
+    }
+
+    fun scheduleAutoBackup(context: Context, sourceDir: String, targetFolderId: String, wifiOnly: Boolean) {
+        MobileBackupWorker.schedule(context, sourceDir, targetFolderId, wifiOnly)
+        _uiState.update { it.copy(statusMessage = "تم تفعيل النسخ الاحتياطي التلقائي من $sourceDir") }
+    }
+
+    fun cancelAutoBackup(context: Context) {
+        MobileBackupWorker.cancel(context)
+        _uiState.update { it.copy(statusMessage = "تم إيقاف النسخ الاحتياطي التلقائي") }
     }
 
     fun setActiveServer(id: String) = viewModelScope.launch { repository.setActiveServer(id) }

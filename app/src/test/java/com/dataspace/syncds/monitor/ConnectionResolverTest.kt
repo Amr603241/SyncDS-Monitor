@@ -22,7 +22,7 @@ class ConnectionResolverTest {
         )
         wanServer.start()
         try {
-            val resolver = ConnectionResolver(VaultStorage.inMemoryForTest(), Json { ignoreUnknownKeys = true })
+            val resolver = ConnectionResolver.forTest(VaultStorage.inMemoryForTest(), Json { ignoreUnknownKeys = true })
             val res = resolver.raceConnect(
                 lanUrl = "http://0.0.0.0:8384",
                 wanUrl = wanServer.url("/").toString().trimEnd('/'),
@@ -37,5 +37,14 @@ class ConnectionResolverTest {
         } finally {
             wanServer.shutdown()
         }
+    }
+
+    @Test
+    fun `buildWolPacket creates valid 102-byte magic packet`() {
+        val pkt = ConnectionResolver.buildWolPacket("AA:BB:CC:DD:EE:FF")!!
+        assertEquals(102, pkt.size)
+        for (i in 0 until 6) assertEquals(0xFF.toByte(), pkt[i])
+        assertEquals(0xAA.toByte(), pkt[6])
+        assertEquals(0xFF.toByte(), pkt[101])
     }
 }

@@ -1,5 +1,6 @@
 package com.dataspace.syncds.monitor.ui.screens.folders
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,12 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.LayoutDirection
@@ -63,18 +69,83 @@ fun FoldersScreen(
     onBrowse: (String, String) -> Unit,
     onCloseBrowser: () -> Unit,
     onDownloadFile: (String, String) -> Unit,
+    onHydrateFile: (String, String) -> Unit,
+    onDehydrateFile: (String, String) -> Unit,
     onShareFile: (String, String, String, (String) -> Unit) -> Unit,
+    onScheduleBackup: (String, String, Boolean) -> Unit,
+    onCancelBackup: () -> Unit,
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var showAddFolder by remember { mutableStateOf(false) }
     var shareTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var backupSource by remember { mutableStateOf("DCIM/Camera") }
+    var backupTarget by remember(folders) { mutableStateOf(folders.firstOrNull()?.id.orEmpty()) }
+    var backupWifiOnly by remember { mutableStateOf(true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            SectionCard {
+                Text("النسخ الاحتياطي التلقائي للكمبيوتر", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("DCIM/Camera" to "الكاميرا", "Documents" to "المستندات", "Download" to "التنزيلات").forEach { (dir, label) ->
+                        FilterChip(
+                            selected = backupSource == dir,
+                            onClick = { backupSource = dir },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                if (folders.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        folders.take(3).forEach { f ->
+                            FilterChip(
+                                selected = backupTarget == f.id,
+                                onClick = { backupTarget = f.id },
+                                label = { Text(f.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("عند توفر Wi-Fi فقط", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = backupWifiOnly, onCheckedChange = { backupWifiOnly = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onScheduleBackup(backupSource, backupTarget, backupWifiOnly) },
+                        enabled = backupTarget.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("تفعيل الجدولة")
+                    }
+                    OutlinedButton(
+                        onClick = onCancelBackup,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("إيقاف")
+                    }
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -220,6 +291,12 @@ fun FoldersScreen(
                                 IconButton(onClick = { onDownloadFile(browsingFolderId, relPath) }) {
                                     Icon(Icons.Default.Download, contentDescription = "تنزيل")
                                 }
+                                IconButton(onClick = { onHydrateFile(browsingFolderId, relPath) }) {
+                                    Icon(Icons.Default.CloudDownload, contentDescription = "ترطيب")
+                                }
+                                IconButton(onClick = { onDehydrateFile(browsingFolderId, relPath) }) {
+                                    Icon(Icons.Default.CloudOff, contentDescription = "تحرير المساحة")
+                                }
                                 IconButton(onClick = {
                                     shareTarget = browsingFolderId to relPath
                                 }) {
@@ -254,6 +331,12 @@ fun FoldersScreen(
                     shareTarget = null
                     onShareFile(folderId, relPath, pwd) { link ->
                         clipboard.setText(AnnotatedString(link))
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, link)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "مشاركة الرابط"))
                     }
                 }) { Text("نسخ الرابط") }
             },

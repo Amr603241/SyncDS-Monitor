@@ -13,6 +13,7 @@ data class ParsedInvite(
     val apiKey: String = "",
     val certSha256: String? = null,
     val name: String = "",
+    val macAddress: String = "",
 )
 
 object InviteCodec {
@@ -61,8 +62,21 @@ object InviteCodec {
         return host.startsWith("192.168.") || host.startsWith("172.") || host.endsWith(".local")
     }
 
-    fun parse(raw: String, json: Json = defaultJson): ParsedInvite? {
+    fun extractInviteToken(raw: String): String {
         val trimmed = raw.trim()
+        val stinvIdx = trimmed.indexOf("STINV1:", ignoreCase = true)
+        if (stinvIdx >= 0) {
+            return trimmed.substring(stinvIdx).substringBefore(' ').substringBefore('\n').trim()
+        }
+        val uriIdx = trimmed.indexOf("syncds://pair", ignoreCase = true)
+        if (uriIdx >= 0) {
+            return trimmed.substring(uriIdx).substringBefore(' ').substringBefore('\n').trim()
+        }
+        return trimmed
+    }
+
+    fun parse(raw: String, json: Json = defaultJson): ParsedInvite? {
+        val trimmed = extractInviteToken(raw)
         if (trimmed.isEmpty()) return null
 
         if (trimmed.startsWith("STINV1:", ignoreCase = true)) {
@@ -83,6 +97,7 @@ object InviteCodec {
                     apiKey = obj["apiKey"]?.jsonPrimitive?.content.orEmpty(),
                     certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
                     name = obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
+                    macAddress = obj["macAddress"]?.jsonPrimitive?.content.orEmpty(),
                 )
             }.getOrNull()
         }
@@ -104,6 +119,7 @@ object InviteCodec {
                     apiKey = params["key"].orEmpty(),
                     certSha256 = params["cert"]?.ifBlank { null },
                     name = params["name"].orEmpty(),
+                    macAddress = params["mac"].orEmpty(),
                 )
             }.getOrNull()
         }
@@ -124,6 +140,7 @@ object InviteCodec {
                     certSha256 = obj["tlsCertSha256"]?.jsonPrimitive?.content?.ifBlank { null },
                     name = obj["name"]?.jsonPrimitive?.content
                         ?: obj["deviceName"]?.jsonPrimitive?.content.orEmpty(),
+                    macAddress = obj["macAddress"]?.jsonPrimitive?.content.orEmpty(),
                 )
             }.getOrNull()
         }

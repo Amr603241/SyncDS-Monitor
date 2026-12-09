@@ -16,6 +16,7 @@ data class MonitorPairResponseDto(
     val tlsCertSha256: String = "",
     val deviceName: String = "",
     val deviceID: String = "",
+    val macAddress: String = "",
     val inviteToken: String = "",
 )
 
@@ -152,5 +153,11 @@ data class AddFolderRequestDto(
     val label: String,
     val path: String,
     val type: String = "sendreceive",
+)
+
+@Serializable
+data class VirtualFileOpRequestDto(
+    val folderID: String,
+    val path: String,
 )
 
