@@ -76,16 +76,20 @@ fun FoldersScreen(
     onHydrateFile: (String, String) -> Unit,
     onDehydrateFile: (String, String) -> Unit,
     onShareFile: (String, String, String, (String) -> Unit) -> Unit,
-    onScheduleBackup: (String, String, Boolean) -> Unit,
+    onScheduleBackup: (String, String, Boolean, String, Boolean) -> Unit,
     onCancelBackup: () -> Unit,
     versions: List<com.dataspace.syncds.monitor.data.remote.StVersionEntryDto> = emptyList(),
     scheduler: com.dataspace.syncds.monitor.data.remote.SchedulerResponseDto? = null,
     folderEncryption: Map<String, com.dataspace.syncds.monitor.data.remote.FolderEncryptionStatusDto> = emptyMap(),
+    previewFile: java.io.File? = null,
     onLoadVersions: (String) -> Unit = {},
     onRestoreVersion: (String, String) -> Unit = { _, _ -> },
     onSaveScheduler: (com.dataspace.syncds.monitor.data.remote.SyncScheduleConfigDto) -> Unit = {},
     onLoadEncryption: () -> Unit = {},
     onSetFolderEncryption: (String, String, String, Boolean?) -> Unit = { _, _, _, _ -> },
+    onPreviewFile: (String, String) -> Unit = { _, _ -> },
+    onClosePreview: () -> Unit = {},
+    onOpenExternal: (java.io.File) -> Unit = {},
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -100,10 +104,6 @@ fun FoldersScreen(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         onLoadEncryption()
     }
-    var selectedSources by remember { mutableStateOf(setOf("DCIM/Camera")) }
-    val backupSource = selectedSources.joinToString(",")
-    var backupTarget by remember(folders) { mutableStateOf(folders.firstOrNull()?.id.orEmpty()) }
-    var backupWifiOnly by remember { mutableStateOf(true) }
     var showVersionsTab by remember { mutableStateOf(false) }
     var schedEnabled by remember(scheduler) { mutableStateOf(scheduler?.schedule?.enabled == true) }
     var schedStart by remember(scheduler) { mutableStateOf(scheduler?.schedule?.quietStart ?: "23:00") }
@@ -115,67 +115,11 @@ fun FoldersScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            SectionCard {
-                Text("النسخ الاحتياطي التلقائي للكمبيوتر", style = MaterialTheme.typography.titleMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("DCIM/Camera" to "الكاميرا", "Documents" to "المستندات", "Download" to "التنزيلات").forEach { (dir, label) ->
-                        FilterChip(
-                            selected = dir in selectedSources,
-                            onClick = {
-                                selectedSources = if (dir in selectedSources && selectedSources.size > 1) {
-                                    selectedSources - dir
-                                } else {
-                                    selectedSources + dir
-                                }
-                            },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                if (folders.isNotEmpty()) {
-                    androidx.compose.foundation.lazy.LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(folders, key = { it.id }) { f ->
-                            FilterChip(
-                                selected = backupTarget == f.id,
-                                onClick = { backupTarget = f.id },
-                                label = { Text(f.label, maxLines = 1) },
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("عند توفر Wi-Fi فقط", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = backupWifiOnly, onCheckedChange = { backupWifiOnly = it })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { onScheduleBackup(backupSource, backupTarget, backupWifiOnly) },
-                        enabled = backupTarget.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("تفعيل الجدولة")
-                    }
-                    OutlinedButton(
-                        onClick = onCancelBackup,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("إيقاف")
-                    }
-                }
-            }
+            MobileBackupCard(
+                folders = folders,
+                onScheduleBackup = onScheduleBackup,
+                onCancelBackup = onCancelBackup,
+            )
         }
         item {
             Row(
@@ -488,7 +432,7 @@ fun FoldersScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     if (isDir) onBrowse(browsingFolderId, "$relPath/")
-                                    else onDownloadFile(browsingFolderId, relPath)
+                                    else onPreviewFile(browsingFolderId, relPath)
                                 }
                                 .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -519,6 +463,13 @@ fun FoldersScreen(
                                         expanded = menuOpen,
                                         onDismissRequest = { menuOpen = false },
                                     ) {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("معاينة مباشرة") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onPreviewFile(browsingFolderId, relPath)
+                                            },
+                                        )
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text("تنزيل للهاتف") },
                                             onClick = {
@@ -623,6 +574,14 @@ fun FoldersScreen(
             dismissButton = {
                 TextButton(onClick = { showAddFolder = false }) { Text("إلغاء") }
             },
+        )
+    }
+
+    if (previewFile != null) {
+        MediaPreviewSheet(
+            file = previewFile,
+            onDismiss = onClosePreview,
+            onOpenExternal = onOpenExternal,
         )
     }
 }

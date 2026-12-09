@@ -28,6 +28,7 @@ class MobileBackupWorker @AssistedInject constructor(
         val sourceRaw = inputData.getString(KEY_SOURCE_DIR) ?: "DCIM/Camera"
         val sourceDirs = sourceRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("DCIM/Camera") }
         val targetFolderId = inputData.getString(KEY_TARGET_FOLDER) ?: return Result.failure()
+        val cleanupAfterUpload = inputData.getBoolean(KEY_CLEANUP_AFTER_UPLOAD, false)
         val treeUris = inputData.getString(KEY_TREE_URI).orEmpty()
             .split("|")
             .map { it.trim() }
@@ -53,6 +54,12 @@ class MobileBackupWorker @AssistedInject constructor(
                 if (ok) {
                     prefs.edit().putString(key, stamp).apply()
                     uploadedCount++
+                    if (cleanupAfterUpload) {
+                        val confirmed = runCatching { repository.remoteFileExists(targetFolderId, "MobileBackup/$name") }.getOrDefault(false)
+                        if (confirmed) {
+                            runCatching { doc.delete() }
+                        }
+                    }
                 }
             }
         }
@@ -82,6 +89,12 @@ class MobileBackupWorker @AssistedInject constructor(
                 if (ok) {
                     prefs.edit().putString(key, stamp).apply()
                     uploadedCount++
+                    if (cleanupAfterUpload) {
+                        val confirmed = runCatching { repository.remoteFileExists(targetFolderId, "MobileBackup/$sourceKey/$rel") }.getOrDefault(false)
+                        if (confirmed) {
+                            runCatching { file.delete() }
+                        }
+                    }
                 }
             }
         }
@@ -93,6 +106,7 @@ class MobileBackupWorker @AssistedInject constructor(
         const val KEY_SOURCE_DIR = "source_dir"
         const val KEY_TARGET_FOLDER = "target_folder"
         const val KEY_TREE_URI = "tree_uri"
+        const val KEY_CLEANUP_AFTER_UPLOAD = "cleanup_after_upload"
         private const val WORK_NAME = "syncds_mobile_backup"
 
         fun schedule(
@@ -101,6 +115,7 @@ class MobileBackupWorker @AssistedInject constructor(
             targetFolderId: String,
             wifiOnly: Boolean,
             treeUri: String = "",
+            cleanupAfterUpload: Boolean = false,
         ) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
@@ -113,6 +128,7 @@ class MobileBackupWorker @AssistedInject constructor(
                         KEY_SOURCE_DIR to sourceDir,
                         KEY_TARGET_FOLDER to targetFolderId,
                         KEY_TREE_URI to treeUri,
+                        KEY_CLEANUP_AFTER_UPLOAD to cleanupAfterUpload,
                     ),
                 )
                 .build()

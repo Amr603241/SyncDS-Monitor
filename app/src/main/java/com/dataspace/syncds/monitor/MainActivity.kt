@@ -224,16 +224,22 @@ class MainActivity : FragmentActivity() {
                                     onHydrateFile = vm::hydrateFile,
                                     onDehydrateFile = vm::dehydrateFile,
                                     onShareFile = vm::createShareLink,
-                                    onScheduleBackup = { src, dst, wifiOnly -> vm.scheduleAutoBackup(context, src, dst, wifiOnly) },
+                                    onScheduleBackup = { src, dst, wifiOnly, treeUri, cleanup ->
+                                        vm.scheduleAutoBackup(context, src, dst, wifiOnly, treeUri, cleanup)
+                                    },
                                     onCancelBackup = { vm.cancelAutoBackup(context) },
                                     versions = uiState.folderVersions,
                                     scheduler = uiState.scheduler,
                                     folderEncryption = uiState.folderEncryption,
+                                    previewFile = uiState.previewFile,
                                     onLoadVersions = vm::loadFolderVersions,
                                     onRestoreVersion = vm::restoreFolderVersion,
                                     onSaveScheduler = vm::saveScheduler,
                                     onLoadEncryption = vm::loadFoldersEncryption,
                                     onSetFolderEncryption = vm::setFolderEncryption,
+                                    onPreviewFile = vm::openFilePreview,
+                                    onClosePreview = vm::closeFilePreview,
+                                    onOpenExternal = { f -> vm.openLocalFileExternal(context, f) },
                                 )
                                 3 -> RemoteControlScreen(
                                     telemetry = uiState.remoteTelemetry,

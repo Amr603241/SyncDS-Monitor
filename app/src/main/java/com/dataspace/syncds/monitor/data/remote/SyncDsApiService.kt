@@ -79,6 +79,14 @@ interface SyncDsApiService {
         @Query("path") relativePath: String,
     ): ResponseBody
 
+    @Streaming
+    @GET("rest/syncds/fs/stream")
+    suspend fun streamFile(
+        @Query("folder") folderId: String,
+        @Query("path") relativePath: String,
+        @Header("Range") range: String? = null,
+    ): ResponseBody
+
     @POST("rest/syncds/share/link")
     suspend fun createShareLink(@Body body: ShareLinkRequestDto): ShareLinkResponseDto
 

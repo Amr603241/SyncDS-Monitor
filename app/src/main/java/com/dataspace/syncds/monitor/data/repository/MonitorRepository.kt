@@ -739,6 +739,35 @@ class MonitorRepository @Inject constructor(
 
     suspend fun fetchAlertsFeed() = withActiveServer { srv -> execute(srv) { it.getAlertsFeed().alerts } }
 
+    suspend fun fetchPreviewFile(folderId: String, relativePath: String): File = withActiveServer { srv ->
+        withContext(Dispatchers.IO) {
+            if (relativePath.contains("..") || relativePath.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+                throw IOException("مسار الملف غير صالح")
+            }
+            val cleanFolder = folderId.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "default" }
+            val cleanRel = relativePath.trimStart('/').replace('\\', '/').ifBlank { "preview.bin" }
+            val dir = File(context.cacheDir, "previews/$cleanFolder").apply { mkdirs() }
+            val outFile = File(dir, cleanRel).canonicalFile
+            val dirPrefix = dir.canonicalPath.trimEnd(File.separatorChar) + File.separatorChar
+            if (!outFile.path.startsWith(dirPrefix)) {
+                throw IOException("مسار المعاينة غير مصرح به")
+            }
+            outFile.parentFile?.mkdirs()
+            val body = execute(srv) { it.streamFile(folderId, relativePath) }
+            body.byteStream().use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            outFile
+        }
+    }
+
+    suspend fun remoteFileExists(folderId: String, relativePath: String): Boolean = withActiveServer { srv ->
+        val prefix = relativePath.substringBeforeLast('/', "")
+        val name = relativePath.substringAfterLast('/')
+        val entries = execute(srv) { it.browseFolder(folderId, levels = 1, prefix = if (prefix.isBlank()) "" else "$prefix/") }
+        entries.any { it.name == name }
+    }
+
     suspend fun fetchRemoteTelemetry(): RemoteTelemetryDto = withActiveServer { srv ->
         execute(srv) { it.getRemoteTelemetry() }
     }

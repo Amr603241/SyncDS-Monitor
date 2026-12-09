@@ -57,6 +57,7 @@ data class MainUiState(
     val busyDeviceIds: Set<String> = emptySet(),
     val lastCrashLog: String? = null,
     val folderVersions: List<com.dataspace.syncds.monitor.data.remote.StVersionEntryDto> = emptyList(),
+    val previewFile: java.io.File? = null,
 )
 
 @HiltViewModel
@@ -465,9 +466,37 @@ class MonitorViewModel @Inject constructor(
         targetFolderId: String,
         wifiOnly: Boolean,
         treeUri: String = "",
+        cleanupAfter: Boolean = false,
     ) {
-        MobileBackupWorker.schedule(context, sourceDir, targetFolderId, wifiOnly, treeUri)
+        MobileBackupWorker.schedule(context, sourceDir, targetFolderId, wifiOnly, treeUri, cleanupAfter)
         _uiState.update { it.copy(statusMessage = "تم تفعيل النسخ الاحتياطي التلقائي من $sourceDir") }
+    }
+
+    fun openFilePreview(folderId: String, relativePath: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(browseBusy = true) }
+            runCatching { repository.fetchPreviewFile(folderId, relativePath) }
+                .onSuccess { file -> _uiState.update { it.copy(browseBusy = false, previewFile = file) } }
+                .onFailure { e -> _uiState.update { it.copy(browseBusy = false, error = e.localizedMessage ?: "تعذر معاينة الملف") } }
+        }
+    }
+
+    fun closeFilePreview() {
+        _uiState.update { it.copy(previewFile = null) }
+    }
+
+    fun openLocalFileExternal(context: Context, file: java.io.File) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val mime = context.contentResolver.getType(uri) ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "فتح ${file.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { e ->
+            _uiState.update { it.copy(error = e.localizedMessage ?: "لا يوجد تطبيق مناسب لفتح الملف") }
+        }
     }
 
     fun loadFoldersEncryption() {
